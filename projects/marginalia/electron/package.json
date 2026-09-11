@@ -7,9 +7,9 @@
     "build": "tsc -b",
     "start": "electron .",
     "test": "vitest run",
-    "package:mac:arm64": "node ../scripts/electron-package/stage.mjs darwin arm64 && node ../scripts/electron-package/rebuild-native.mjs && electron-builder --mac --arm64",
-    "package:mac:x64": "node ../scripts/electron-package/stage.mjs darwin x64 && node ../scripts/electron-package/rebuild-native.mjs && electron-builder --mac --x64",
-    "package:linux:x64": "node ../scripts/electron-package/stage.mjs linux x64 && node ../scripts/electron-package/rebuild-native.mjs && electron-builder --linux --x64"
+    "package:mac:arm64": "tsc -b && node ../scripts/electron-package/stage.mjs darwin arm64 && node ../scripts/electron-package/rebuild-native.mjs && electron-builder --mac --arm64",
+    "package:mac:x64": "tsc -b && node ../scripts/electron-package/stage.mjs darwin x64 && node ../scripts/electron-package/rebuild-native.mjs && electron-builder --mac --x64",
+    "package:linux:x64": "tsc -b && node ../scripts/electron-package/stage.mjs linux x64 && node ../scripts/electron-package/rebuild-native.mjs && electron-builder --linux --x64"
   },
   "devDependencies": {
     "@electron/rebuild": "^3.7.1",
