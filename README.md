@@ -320,6 +320,8 @@ The `docs/` directory is written for people working *on* the project rather than
 it, and it is unusually complete — including the reasoning behind decisions that turned
 out to be wrong.
 
+- [docs/marginalia/RUNNING.md](docs/marginalia/RUNNING.md) — the three ways to run this
+  (web, Electron dev, packaged `.dmg`) and the scripts for each
 - [docs/marginalia/PRODUCT.md](docs/marginalia/PRODUCT.md) — what this is for and what is out of scope
 - [docs/marginalia/SPEC.md](docs/marginalia/SPEC.md) — architecture, schema, API, seams
 - [docs/marginalia/DESIGN.md](docs/marginalia/DESIGN.md) — the interaction and visual system
