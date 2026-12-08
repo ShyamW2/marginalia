@@ -38,15 +38,21 @@ distilled insights compile into an Obsidian vault.
 - `docs/decisions.md` — decision log (ADR-lite)
 - `docs/REFACTORING.md` — why/when/how we refactor, and how success is measured — binding for M19.8
 - `docs/SHIPPING.md` — the distribution ladder. Rungs are **named, not numbered**:
-  **Local → Repo → {Desktop | Private} → Hosted → Stores**, where Desktop and Private are
-  siblings off Repo rather than steps. Repo shipped 2026-08-06; **Desktop is scheduled
-  (2026-09-09) as M44–M48**; Private is unscheduled and unblocked; nothing above them is
-  scheduled. Read it before any work justified by "we'll need it when we ship."
+  **Local → Repo → {Desktop | Private | iPad} → Hosted → Stores**, where Desktop, Private
+  and iPad are siblings off Repo rather than steps. Repo shipped 2026-08-06; **Desktop is
+  scheduled (2026-09-09) as M44–M48**; Private is unscheduled and unblocked; iPad is
+  scheduled (2026-12-08) as M50–M55; nothing above them is scheduled. Read it before
+  any work justified by "we'll need it when we ship."
 - `docs/marginalia/DESKTOP.md` — the Desktop rung, specified: Electron on Mac + Linux, the
   five blockers, what a process that no longer restarts changes about memory, and signing.
   **Binding for M44–M48.** Read §3 before touching `paths.ts` or the port, and §2.3 before
   "fixing" a cache — three of the obvious candidates are already correct, and two of the
   real defects fail silently.
+- `docs/marginalia/IPAD.md` — the iPad rung, specified: a Capacitor app running the
+  server's logic on the device (`core/` in a Web Worker, WASM SQLite), the iOS provider set
+  (no Claude), and iCloud sync between the iPad and the Mac. **The only document about
+  the iPad**; binding for I1–I6 (TASKS.md M50–M55). Read §3.1 before adding a Node import to
+  shared logic.
 - `docs/OPUS.md` — how to run a **design/review** session: interrogating feedback,
   verifying premises before building on them, and writing docs an implementation
   session can execute. Read it before any session that decides rather than executes.
@@ -84,7 +90,11 @@ doc), never by drift.
    (arm64 + x64) and Linux (AppImage x64), after the PDF arc; Windows deferred. Spec in
    `docs/marginalia/DESKTOP.md`. This is the decision being executed as written, not
    overturned: the product does not change, and **no task in M44–M48 may add a reader
-   feature.** The Electron-over-Tauri ruling was re-confirmed against the current native
+   feature.**
+   *Extended 2026-12-08 (IPAD.md):* on the iPad there is no Node, so the server's logic
+   runs in a Web Worker inside the app. The split survives as the same `/api` contract,
+   answered in-process. It is the same boundary on a different host, not the browser
+   taking over the server's job. The Electron-over-Tauri ruling was re-confirmed against the current native
    surface (five modules with platform binaries, not one) — see decisions.md 2026-09-09.
 5. **Immutable-on-import library.** Importing a resource snapshots it (content-addressed).
    Resources never change after import, so annotation anchors cannot rot.

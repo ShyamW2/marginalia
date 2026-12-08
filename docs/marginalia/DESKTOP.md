@@ -430,10 +430,8 @@ child processes, and forbids JIT outside the system webview. This server is Node
 N-API modules that shells out to `claude` and `codex` — none of it crosses onto an iPad under
 Tauri or anything else, so "Tauri for iPad" *is* the Rust rewrite, at the price above.
 **Choosing Electron therefore costs nothing on iPad**, because no packaging choice buys one.
-SHIPPING.md's existing ruling stands unchanged: an iPad is reached by the **Private** rung
-(server on one box, browser on the iPad), or later by a native client against the same HTTP
-API — a second front end, not a packaging step. Desktop and Private remain siblings; taking
-Desktop first is a choice about audience, not a prerequisite.
+How the iPad is reached is specified in `IPAD.md` (2026-12-08), as a sibling rung to this
+one; nothing in it changes this arc.
 
 ### 7.1b Direct Metal / a native graphics path — rejected; and WebGPU with it
 
@@ -495,8 +493,8 @@ because of this ruling.
   change — after that it is in an installer, a bundle id, a keychain entry and an update
   feed.
 - **Whether Private is still wanted afterwards.** Desktop and Private are siblings, not
-  steps (SHIPPING.md). Taking Desktop does not settle Private, and Private is still the only
-  rung that reaches an iPad.
+  steps (SHIPPING.md). Taking Desktop does not settle Private. (The iPad is its own rung
+  now, `IPAD.md`.)
 - **`app.getPath('userData')` vs. an XDG path on Linux.** M44 picks one; the AppImage
   question (`$XDG_DATA_HOME` vs. Electron's default) is a detail for that milestone, not a
   decision needing a doc.

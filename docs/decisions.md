@@ -3,6 +3,239 @@
 Short, dated entries. Newest first. Amend CLAUDE.md's "Settled decisions" when one of
 these changes the rules.
 
+## 2026-12-08 (latest) — the iPad arc is scheduled as M50–M55
+
+The operator scheduled IPAD.md's I1–I6, in order, as TASKS.md M50–M55. The checklists moved
+from IPAD.md §6 to TASKS.md so there is one set of boxes. This supersedes "not scheduled"
+in the entry below. M48 stays deferred and does not block the arc.
+
+## 2026-12-08 (later) — M49 §D and §E built: the wood, the moulding, the legal pad
+
+TASKS.md M49 §D/§E; evidence in NOTES.md "M49 §D and §E". The choices a later session
+would otherwise re-decide:
+
+- **The wood is painted in a Web Worker, not on the main thread.** §D kept "a 2D canvas,
+  no shader" for its reasons, but a 2048×1024 tile is 2M pixels: ~510ms straight, ~320ms
+  after fusing the loop (low-frequency terms every 8px and interpolated, no per-pixel
+  allocation) — on the Desk's first frame and on every theme toggle. So `woodWorker.ts`
+  paints the pixels and they are uploaded as `DataTexture`s; no canvas at all. The cost is
+  that the wood arrives a few hundred ms late, and `useWood.ts` hides it: a toggle keeps
+  the previous wood until the new one lands, and a first mount shows the flat token colour.
+  A shader was not reconsidered; the worker removes the only argument for one.
+- **One texture, two maps:** R = height for `bumpMap`, G = roughness for `roughnessMap`
+  (the channels three reads), so the "same pass" the task asked for is literally one image.
+  Pores are shallow in the height channel, because a deep pore glinted like grit, and
+  flecks lift the figure locally rather than lightening toward white, which clipped
+  paper's near-white board.
+- **The shelf plank is one seamless board, not a slice of the desk's panel.** Same figure,
+  colours and roughness (`"plank"`), but no seams or end joints: a panel seam running across
+  a shelf read as a crack. "The shelf still matches the desk" is held at the level of the
+  wood, not the tile.
+- **The moulding is a hand-built sweep, not `ExtrudeGeometry`.** Sweeping the profile
+  between inset rectangles mitres the corners for free and keeps the inner foot exactly on
+  `DESK_RIM_WIDTH`, which `deskBounds.ts` already owns. The profile scales from the two rim
+  constants, now **22×12** (was 10×7). Saved positions need no migration: they are clamped
+  when displayed.
+- **The legal pad's sheet is painted from the DOM's measured layout**, not from constants
+  shared by agreement with the stylesheet: the binding height, the textarea's top and its
+  line height are read off the elements. The DOM pad is scaled onto the sheet by
+  `raisedPlaneTransform`, off an untransformed anchor, so the footprint the 3D reads is never
+  the transformed box. Recomputed on scroll as well as resize, because the camera is fixed
+  to the viewport.
+- **Publish on the tape is a paper-register chip** (`--control-bg` ground): the outline
+  variant is transparent, which put dark control text on maroon. Settled decision 12 is kept:
+  it's the paper register's own ground, not a new skin.
+- **No live region on the save status.** Making it `role="status"` would announce "Saved"
+  on every autosave, which is a behaviour M49 rules out. The textarea did gain an
+  `aria-label`.
+
+## 2026-12-08 — An installable iPad app, with the server's logic on the device; specified, not scheduled
+
+Spec: `docs/marginalia/IPAD.md` (binding for its I1–I6 once they are scheduled). The
+operator wants the product on the iPad as an app, iterated from Xcode the way their Swift
+projects are, without a second machine having to be on.
+
+**Decided:**
+- **Capacitor, with `core/` running in a Web Worker on the device.** WASM SQLite on OPFS
+  keeps the server's synchronous database style, so its 45 call sites carry over. This is
+  gated on I1 measuring OPFS durability inside an installed app.
+- **One codebase, two hosts.** The server's logic moves into a `core/` package that cannot
+  see Node's types. `server/` (desktop) and `ios/` supply the implementations behind
+  `Db`/`Files`/`Zip`/`Canvas`/`Secrets`/`Platform`. Routes become `Request → Response`
+  handlers, mounted by Express on desktop and by a `fetch` interceptor on iOS. The UI asks
+  capabilities, never the platform (settled decision 17c, applied to platforms).
+- **iOS providers: `chatgpt-signin` (new) and `openai-compatible`. No Claude on iOS.**
+  Anthropic's terms restrict Pro/Max login tokens to Claude Code and claude.ai, so a
+  subscription route can't exist there, and the operator declined an API key for iOS.
+  OpenAI's "Sign in with ChatGPT" (2026-09-29) is the official way to use a ChatGPT plan in a
+  third-party app; its terms are to be re-read when I4 starts.
+- **Audio is shelved on iOS**, hidden by capability.
+- **The order is: separate libraries first, sync after** (I6), through iCloud Drive. Each
+  device writes only its own per-book log, the merge is row by row (newest `updated_at`
+  wins, deletes become tombstones), and a device refuses sync data from a newer schema.
+  **iCloud is a settled-decision-10 exception, off by default** (SHIPPING.md rule 5).
+  **Linux is left out of sync**, because iCloud Drive has no Linux client.
+- **The desktop app is unchanged**, by the operator's ruling, apart from I2/I3 moving code
+  without changing behaviour.
+- **PRODUCT.md's "mobile, multi-device" exclusion is overturned for the iPad** (not
+  iPhone), and SHIPPING.md gains an **iPad** rung as a sibling of Desktop and Private.
+
+**Recorded and deliberately not decided:** `claude-agent` on desktop runs the Agent SDK on a
+Pro/Max login, which Anthropic's terms name as not permitted (in force since 2026-02). The
+operator chose to leave desktop as it is for now. It is in IPAD.md §9 so it gets decided on
+purpose, and it matters most before anyone else installs the Desktop app.
+
+**Rejected:** the iPad as a thin client of the Mac (it needs the Mac on; it stays the dev
+loop); `nodejs-mobile` (thinly maintained, and ONNX won't cross-compile); Capacitor's
+SQLite plugin as the first choice (async, so all 45 call sites would be rewritten; it is the
+fallback if I1 fails); React Native, Flutter or Swift (each throws away a built UI);
+extracting or relaying CLI subscription logins (against the providers' terms); and sync by
+overwriting a shared file.
+
+**Tidied in the same change:** the iPad material spread across SHIPPING.md (the Private
+rung's "gate on iPad", the Stores section's iPad and sync bullets), DESKTOP.md §7.1 and §8,
+PRODUCT.md, TASKS.md "Future arcs" and OPUS.md now points at IPAD.md rather than restating
+it. Dated entries in this file and in TASKS_DONE.md are left as written.
+
+## 2026-09-18 (final) — M49 §A: `unroll` ships in the reader; the turn does not
+
+The operator approved the unroll in the harness and asked for it in the reader. The reader
+keeps the M27 hinge (same arc curve, commit point and timings) with `HINGE_UNROLL = true`,
+and a committed release no longer relaxes the arc, since the unrolled sheet lands flat at the
+mirror on its own. `computeTurnFold`, `fitTurnToFrame` and the gutter hinge stay in the pure
+geometry and the harness, unused by the reader. They are candidates the operator judged and
+passed over, kept only for comparison. `HINGE_ARC_CURVE`'s late `end: 0.4` shrink was left
+as tuned; with the stall gone it no longer has a reason to exist, so it is the operator's to
+retune.
+
+## 2026-09-18 (latest) — M49 §A: the stall past the binding is the problem; the roll unrolls into the spine
+
+The operator's clarification: the rigid turn and the gutter hinge were both answers to the
+wrong question. What feels wrong is that a straight mid-edge drag **stops**: the crease
+reaches the binding, `computeConeFold` clamps it there, and the fixed-size roll parks
+short of the spine. The chosen continuation: past the binding the roll keeps its radius
+and turns up into the spine (`unroll`, `ConeFold.unrolled`). It is continuous with the M27
+cone at the moment of saturation, it is monotone in the drag (so the anchor always reaches
+the pointer), and it lands flat on its own. Shrinking the roll during the drag
+(`settleArc`, driven by the pointer rather than the release) was the alternative. It was
+passed over because it flattens the sheet onto the page instead of standing its root up,
+which is the part of the rotation the operator liked. Harness-only until judged.
+
+## 2026-09-18 (later still) — M49 §A: the rigid turn is out of favour; the gutter hinge is the candidate
+
+The operator judged `?sheet=turn` in the harness: the rotation about the spine reads too
+rigid, but what it does *at the gutter* — the attached part of the sheet lifting off the
+spine — is the part worth keeping. So the next candidate keeps the M27 cone for the curl
+and the travel and adds only a local **bend** near the spine, late in the turn
+(`computeGutterFold`, `?sheet=gutter`). A bend rather than a small rotation on purpose: a
+rotation of the whole sheet about the spine pushes the tail that already lies over the
+facing leaf *into* the page, whereas a bend that returns to the cone's own direction by
+the strip's edge only carries the rest of the sheet up. It is shut by progress 1, so the
+landing stays M27's `settleArc` landing and nothing about the release changes. The turn
+(`computeTurnFold`) stays in the harness for comparison until the gutter is judged.
+
+## 2026-09-18 (later) — M49 built: §B, §C, and §A up to its gate — the choices and deviations
+
+Made while implementing, each small enough not to need the operator but each a place a
+later session would otherwise re-decide. Measurements behind them: NOTES.md "M49".
+
+**§B, books stay on the desk.**
+- **The rim moved inside the desk's rect.** It used to sit just outside it; now the rect is
+  the whole piece of furniture and the rim's inner edge is the rect inset by
+  `DESK_RIM_WIDTH` (`desk/deskBounds.ts`, which also owns the width so §D's moulding can't
+  drift from the clamp). The floor (§C) needed the rect to *be* the furniture anyway.
+- **The hard edge is enforced twice.** `dragConstraints` with `dragElastic={0}` as specified,
+  plus a clamp in `onDrag` (runs after motion writes the value and before anything draws)
+  and at save. Motion's object constraints are resolved against a measured layout box and
+  rebased, which a rotated, scaled element makes fragile; the second clamp doesn't depend on
+  any of that.
+- **A library arranged before M49 keeps the height it grew to** (`legacyDeskHeight`, taken
+  once at load and treated as the saved height until the reader sets one). The spec's
+  height rule counts only never-placed books, which would have clamped every arranged book
+  below the fold up into a viewport-high desk on the first launch. Placed books hold the
+  desk open only as far as their own footprint and the rim, so a drop near the bottom can't
+  grow it — the edge stays hard.
+
+**§C, the richer desk.**
+- **The key light is solved, not tuned.** `sceneLightMath.ts` makes the desk plane sum to π
+  per channel and per window size, so the warm hemisphere sky comes with a very slightly
+  cool key and the two cancel on the board. The pre-M49 pair only held for one aspect ratio.
+- **The desk's shadow on the floor is a soft rectangle, not a shadow-map caster.** Making the
+  desk a caster needs the key light's frustum to cover the floor as well, which spends the
+  map on a shadow whose whole job is to be soft. It is thrown along the key light's own
+  direction (`floorShadowOffset`), so it agrees with every book's cast shadow.
+- **The frustum is fitted to the desk's x-extent and the viewport's full height**, not to the
+  desk's visible rect: the visible rect changes on every scroll step near the header, and a
+  frustum that resizes as the page scrolls makes shadow edges crawl.
+- **`manualShadows` is a layer option on the seam** (`useScene3DLayer(id, node,
+  { manualShadows })`), honoured only while *every* mounted layer opts in — the opening and
+  the shelf move casters without saying so, and the Desk stays mounted under the opening.
+- **PCF, by name.** three r185 retired `PCFSoftShadowMap` (it warned and fell back on every
+  frame, because R3F's plain `shadows` asks for it); `<Canvas shadows="percentage">` and
+  `shadow.radius` 3 are the soft shadow now. VSM was not needed.
+- **Floorboards, not a rug**, and a lighter oak in paper than "dark stained": the heading sits
+  over the floor, and dark boards fail its contrast in the light theme. Chosen without the
+  operator's eye; the rug remains the alternative.
+- **No vignette on the desk itself.** The floor carries the falloff, and it is centred toward
+  the light, so the header sits on the brightest part of the room.
+
+**§A, the turn.**
+- **θ is solved from the pointer, not driven by `HingeRelease.progress`.** A θ taken from the
+  hinge's progress *plus* the M27 cone carries the sheet across twice — the cone alone
+  already moves the anchor to its mirror, and a half-turn on top brings it back. So the turn
+  does the travelling and the cone is handed a virtual drag that only ever curls (same height
+  on the page, pulled in from the lens's edge by at most `curl · arcTarget`); θ is then the
+  one unknown, found by bisection, and the anchor lands under the pointer exactly. Progress
+  is `θ/π`. The landing is θ = π with the curl let go, so `settleArc` plays no part.
+- **Option (b), flattening, chosen after measuring; (a) declined.** Under the Desk camera a
+  spread leaf may rise ~132px windowed and ~24px in immersive, where the card sits 13px from
+  the top of the window. A farther camera shrinks the looming and the growth that shows the
+  rise together, so it buys nothing where the margin is 13px. The rise and the curl are
+  sized per layout (`fitTurnToFrame`), which keeps the whole sheet inside the frame at every
+  θ — decision 4's bar — at the cost of an almost flat turn in immersive. **That cost is the
+  operator's to judge in the harness**, and it is the reason the reader wiring waits.
+- **A single-page turn is held to the frame vertically only.** It lands on a mirror beside
+  the card that most layouts put partly off-screen with no rise at all (today's hinge too);
+  that is where the layout puts the page, not looming.
+- **The reader is not wired.** TASKS.md's design gate says harness before any reader change,
+  and the gate's own acceptance includes the operator preferring the turn. `PageFold3D`
+  takes an optional `getTurn`; absent, which is what the reader passes, nothing changes.
+
+## 2026-09-18 — M49 scoped: a whole page turn, and a richer desk (four review answers)
+
+M49 (TASKS.md) collects the operator's 3D visual list: the page turn going all the way
+over, books bounded by the desk, a richer desk (shadows, wood, edge), and a real-looking
+notepad. The operator answered four questions at review:
+
+1. **No lamp, and the light keeps its direction.** The lighting ask was about making the
+   Desk look more cinematic and rich, not about adding a light source. The key light stays
+   "over the reader's left shoulder". DESIGN.md's Desk row and `FrontKeyLight` are
+   unchanged. The effort goes into shadow quality, a hemisphere fill, the wood, the edge,
+   and a new **floor under the desk**. The reader's page-turn shadows are left as they
+   are. A right-hand lamp was proposed and deferred, not rejected.
+2. **The desk has four hard edges, and the bottom one can be resized.** A book can't be
+   dragged past any edge. The reader makes room by dragging the bottom edge, and the
+   height is saved as a per-machine app setting. The handle stops at the lowest book and
+   never moves books. Saved positions are clamped when drawn and are never rewritten, so
+   one arrangement survives both machines' screen sizes.
+3. **The notepad becomes a yellow legal pad**, as a 3D object on the turntable's pattern
+   (DOM writing surface on top, 3D paper underneath), with a dimmed yellow of its own in
+   the dark themes.
+4. **The turning page may rise as far as looks right, provided it stays in frame.** §A
+   adds a rotation about the spine (Hong, Stein & Lorincz 2006), replacing the shrinking
+   arc (`HINGE_ARC_CURVE.end`, `settleArc`) as the thing that gets the sheet over. The
+   acceptance bar is that the whole sheet stays inside the viewport at every θ, including
+   in immersive mode. If it doesn't, the fold gets its own camera **distance**, which
+   amends 2026-08-26's "borrow the Desk's camera" and keeps settled decision 14b, or the
+   sheet's rise is flattened. The choice is made after measuring.
+
+Found while scoping, and recorded because each one changes the design: the current fold
+never lifts off the page, so the shrinking arc was the only way it could land. The
+shadows are soft only as far as 2 px/texel allows, and the map is redrawn every frame.
+Outward faces below the desk plane can't be seen from the centred camera, so a "chunky"
+edge has to be a raised moulding. A floor below the desk plane isn't 1:1 with the
+viewport and must be scaled by `(d + D) / d`.
+
 ## 2026-09-11 — M47: `sharp` cannot be excluded from the Desktop bundle; the LGPL-3.0
 ## question TASKS.md flagged as a contingency is now real, and is not decided here
 

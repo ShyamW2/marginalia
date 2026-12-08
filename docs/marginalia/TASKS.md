@@ -3642,6 +3642,101 @@ key light stays over the left shoulder, and DESIGN.md and `FrontKeyLight` are un
 
 ---
 
+## iPad arc — M50–M55 (scheduled 2026-12-08)
+
+`IPAD.md` is the spec and is binding; its I1–I6 are M50–M55 here, in order. Section
+numbers (§) below refer to IPAD.md. M50 is a gate: a no on OPFS durability stops the arc
+until IPAD.md §1 is amended. M50 and M53 onward need the Mac (Xcode) and the iPad; M55
+needs the paid Developer account. M48 stays deferred and does not block this arc.
+
+### M50 — iPad I1: Gate: a spike on a real iPad (1 session + the operator's device)
+
+A throwaway Capacitor shell, run from Xcode onto the iPad. It answers four questions, each
+recorded with numbers in NOTES.md:
+- [ ] **OPFS durability.** Write a 50 MB SQLite database through a synchronous access
+      handle, force-quit, reboot, and read it back. Then cause storage pressure and read it
+      back again. If iOS evicts it, the database row of §1 changes to a native SQLite plugin
+      with an async `Db`, and **I2's scope is re-estimated before it starts.**
+- [ ] **WASM SQLite speed** on the heaviest real queries (scan, search, context assembly),
+      compared with `better-sqlite3` on the Mac.
+- [ ] **epub.js and pdf.js inside `WKWebView`,** loading books through a custom scheme or
+      blob URLs, with highlighting, the selection callout and the page snapshot (PAGE_CURL.md
+      §5's fifth failure was iPad-specific).
+- [ ] **Memory:** the Desk, the shelf and a page turn on the operator's iPad without a
+      WebView reload.
+
+- [ ] **Verify:** run the acceptance below for real, on the app or device it names.
+
+_Acceptance (can fail): all four have a recorded yes or no with numbers. A no on the first
+stops the arc until §1 is amended._
+
+### M51 — iPad I2: `core/` extracted (desktop only; no behaviour change)
+
+- [ ] Move everything in §2 that ports into `core/`, behind `Db`, `Files`, `Zip`, `Canvas`,
+      `Secrets` and `Platform`. `server/` provides the Node implementations.
+- [ ] `core/` compiles without `@types/node`.
+- [ ] REFACTORING.md applies: it is measured before and after, and behaviour is unchanged.
+
+- [ ] **Verify:** run the acceptance below for real, on the app or device it names.
+
+_Acceptance: the full server and web suites pass unchanged; the Electron app builds and runs
+a book end to end; `core/` has zero `node:` imports._
+
+### M52 — iPad I3: Handlers, not Express (desktop only; no behaviour change)
+
+- [ ] Routes become `(Request) => Response` handlers; an Express adapter mounts them.
+- [ ] Streaming endpoints return `ReadableStream` bodies.
+
+- [ ] **Verify:** run the acceptance below for real, on the app or device it names.
+
+_Acceptance: every existing route test passes through the adapter; a streamed thread, a
+streamed Define and a jobs stream behave exactly as before in the real app._
+
+### M53 — iPad I4: The iOS host (separate libraries)
+
+- [ ] `ios/`: the Capacitor project, the Worker running `core/`, the `/api` interceptor and
+      asset serving.
+- [ ] WASM SQLite `Db`, OPFS `Files`, Keychain `Secrets`.
+- [ ] `chatgpt-signin` provider (re-read its terms first, §4); `openai-compatible` with the
+      Gemini free-tier notice.
+- [ ] Importing from the Files app and the share sheet.
+- [ ] The vault folder picker and security-scoped bookmark plugin, or publish hidden by
+      capability until it lands.
+- [ ] Development loop: the installed app points at the Vite dev server for hot reload.
+
+- [ ] **Verify:** run the acceptance below for real, on the app or device it names.
+
+_Acceptance: on the iPad, with the Mac switched off: import an EPUB and a PDF, read, highlight,
+ask with `chatgpt-signin`, ask with a Gemini key, digest a book, publish to a picked vault
+folder, force-quit and find everything still there._
+
+### M54 — iPad I5: The `WKWebView` pass
+
+- [ ] Everything that differs from M31's Safari behaviour inside an installed app: the safe
+      areas without Safari's chrome, the keyboard, the selection callout, the
+      reduced-motion and lost-WebGL floors, and WebGL memory.
+- [ ] Hidden-by-capability states look designed (no audio controls, no Claude presets).
+
+- [ ] **Verify:** run the acceptance below for real, on the app or device it names.
+
+_Acceptance: M31's on-device acceptance list re-run inside the app, plus the two floors._
+
+### M55 — iPad I6: Sync (Mac and iOS; paid Developer account required)
+
+- [ ] Migration: `updated_at` where missing, `deleted_at` tombstones, and deletes that write
+      tombstones.
+- [ ] The merge engine in `core/`, tested on both `Db` implementations.
+- [ ] Per-device log files, `blobs/`, and the schema-version guard.
+- [ ] Triggers: on open, on close, on backgrounding.
+- [ ] The iOS ubiquity-container plugin; the Mac's `fs` path; a sync setting, off by default.
+
+- [ ] **Verify:** run the acceptance below for real, on the app or device it names.
+
+_Acceptance (can fail): highlight on the iPad offline, delete a highlight on the Mac, reopen
+the book on each, and both converge with no resurrected highlight and no duplicate. A device
+on an older schema refuses newer data and says why. Pulling the same logs twice changes
+nothing._
+
 ## Parked (post-v1.5) — recorded so they aren't relitigated
 
 - LLM note supplementation: a pass that reviews highlight notes/tags, responds
@@ -3671,10 +3766,10 @@ not milestones — do not start them from this list.**
   already are — so drawing on one page cannot grow the rest of the book's metadata.
   Explicitly **rejected**: rendering pages as images to draw on, which would destroy
   selection, highlighting, search, and reflow. Split into two independent projects:
-  pointer-drawing on the desktop is buildable today; the iPad/Pencil version starts by
-  undoing M6's deliberate loopback-only binding (LAN exposure + pairing/auth, probably a
-  native shell) and PRODUCT.md lists multi-device as out of scope — that decision has to
-  be taken on purpose, first.
+  pointer-drawing on the desktop is buildable today; the iPad/Pencil version waits for the
+  iPad app (`IPAD.md`, which needs no native drawing shell: Pencil arrives as Pointer Events
+  with pressure and tilt). The old gate here, undoing the loopback binding, was stale
+  (decisions.md 2026-08-27).
 - **Notebook chat.** Must be framed as "**the notepad is the prompt**" — a chat scoped
   to the notepad's contents (plus, optionally, the book behind it), anchored to
   something the reader wrote. A free-floating chat box contradicts a standing discipline

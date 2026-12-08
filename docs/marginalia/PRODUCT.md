@@ -74,6 +74,10 @@ was met at M38. It is scoped as **M39–M41** — reflow, the renderer seam, the
 against `docs/marginalia/PDF.md`. **OCR stays out**, and a scanned PDF is a designed
 preview-only state rather than a supported format; see PDF.md §6.)_
 
+_(Mobile and multi-device left this list on 2026-12-08: an installable iPad app, with sync
+between the iPad and the Mac, is decided and specified in `docs/marginalia/IPAD.md`. iPhone
+stays out.)_
+
 ## Open questions — all resolved (2026-07-19)
 
 - Proactive model-initiated threads: **no** — v1/v1.5 threads are strictly

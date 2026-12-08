@@ -8,7 +8,8 @@ gates.*
 
 **Status: Repo shipped 2026-08-06 (decisions.md). Desktop is scheduled (Mac + Linux,
 2026-09-09) as TASKS.md M44–M48, after the PDF arc; Private remains unscheduled and
-unblocked. Nothing above them is scheduled.** This document settles the *shape* so that
+unblocked. iPad is specified (`docs/marginalia/IPAD.md`) and scheduled (2026-12-08) as M50–M55.
+Nothing else is scheduled.** This document settles the *shape* so that
 when a rung is chosen it is chosen deliberately, and so nobody starts Hosted by accident
 while thinking they are finishing Repo. CLAUDE.md settled decision 4 ("wrap in
 Tauri/Electron only after the product is proven") stands; this document is what "wrap"
@@ -24,12 +25,13 @@ deletes the two things Marginalia is built on — the local Obsidian vault and t
 machine's own model access — and replaces the copyright exposure of "my books on my disk"
 with "strangers' books on my server". The useful move that gets mistaken for Hosted is
 **Private**: the same single-tenant app, reachable from your other devices over a private
-network. That is also the gate on iPad drawing (decisions.md 2026-07-27, "Future arcs"),
-so it buys two things at once.
+network.
 
-**Desktop and Private are siblings, not steps.** Both hang off Repo; neither blocks the
-other. Desktop is a Mac/Windows download and reaches no iPad — iPadOS runs neither
-Electron nor a Node server. Private is how an iPad gets the product at all before Stores.
+**Desktop, Private and iPad are siblings, not steps.** All three hang off Repo, and none
+blocks another. Desktop is a Mac/Linux download and reaches no iPad, because iPadOS runs
+neither Electron nor a Node server. Private reaches an iPad as a browser pointed at another
+machine. The **iPad** rung is an installable app that runs the server's logic on the device
+itself; everything about it lives in `docs/marginalia/IPAD.md`.
 
 ## The ladder
 
@@ -39,8 +41,9 @@ Electron nor a Node server. Private is how an iPad gets the product at all befor
 | **Repo** | the GitHub repo | whoever clones it | license + reproducible install, not code | ✅ 2026-08-06 |
 | **Desktop** | an installable app | the app, on their machine | data location, packaging the native modules, updates | scheduled 2026-09-09 → M44–M48 |
 | **Private** | one box, your devices | you, on one box | authentication — there is none today | unscheduled, unblocked |
+| **iPad** | an installable iPadOS app | the app, on the iPad | no Node on iOS: the server's logic moves into the app's WebView | specified 2026-12-08 → `IPAD.md`, scheduled → M50–M55 |
 | **Hosted** | a public website | you, for strangers | multi-tenancy, the vault's disappearance, other people's books | not scheduled |
-| **Stores** | app stores / native iPad | ditto, plus a store | sandboxing vs. the vault; a sync design that does not exist | not scheduled |
+| **Stores** | the Mac and iPad App Stores | ditto, plus a store | sandboxing vs. the vault; review | not scheduled |
 
 Older prose (decisions.md, TASKS_DONE.md) says "rung 1", "rung 2.5" and so on. Those are
 historical records and are left alone; the mapping is
@@ -281,8 +284,10 @@ The same single-tenant app, running on one box you control, reachable from your 
 your iPad, or your other laptop. **This is not a smaller Hosted rung — it is a different
 thing**, because there is still exactly one user: you.
 
-Why it is worth naming: it is the gate on iPad drawing (decisions.md 2026-07-27), on
-reading in bed, and on "show someone the thing" — and it costs a weekend, not a product.
+Why it is worth naming: it is the gate on reading in bed from another machine's library and
+on "show someone the thing", and it costs a weekend, not a product. (It used to be named as
+the gate on the iPad too. That gate was stale: the iPad already reaches the dev server over
+Tailscale, decisions.md 2026-08-27, and the installable app is now its own rung, `IPAD.md`.)
 
 ⚠️ **The landmine: "just bind to 0.0.0.0" is a whole-machine compromise.** The API has no
 auth, and it can read the library, read and write the Obsidian vault path, and spend
@@ -383,16 +388,9 @@ Recorded so the shape is known, not because it is near.
   through a system picker and a security-scoped bookmark to persist access. That is a
   settings-UI and a permissions change, not a build flag. Direct distribution (Desktop,
   signed + notarized) avoids this entirely and is the recommendation.
-- **iPad / iOS.** Not a packaging step. Either the Private rung plus a browser (works today once
-  auth exists, and is how iPad drawing becomes possible) or a genuine native client
-  against the server API — a second front end, with the reader's entire interaction model
-  rebuilt for touch. PRODUCT.md lists mobile and multi-device as explicitly out of scope;
-  that has to be overturned on purpose.
-- **Sync across devices.** Nothing in the system is designed for it: the library is
-  content-addressed and immutable (which helps), but annotations, reading state and
-  settings all assume a single writer. Multi-writer sync is a conflict-resolution design
-  problem — the honest cheap version is "one server, many clients" (the Private rung), not
-  peer-to-peer replication.
+- **iPad / iOS and sync across devices.** Both now live in `docs/marginalia/IPAD.md`: the
+  installable app is the iPad rung, and sync is its I6. Publishing that app to the App Store
+  is this rung, and nothing beyond what IPAD.md specifies has been decided.
 - **Browser extension / web clipper.** A genuinely small, high-value adjacent shape once
   the library accepts non-EPUB resources. Out of scope while EPUB-first (decision 3)
   holds.
@@ -425,8 +423,8 @@ These apply to any project in this repo, not just Marginalia:
 - Which rung is actually wanted. This document ranks the *costs*; it does not choose.
 - ~~Whether Desktop is wanted at all, now that Private reaches an iPad without it.~~
   **Answered 2026-09-09: yes, and it is scheduled** (decisions.md, DESKTOP.md). This does
-  not settle Private — they are siblings, and Private is still the only rung reaching an
-  iPad.
+  not settle Private; they are siblings. (Private is no longer the only route to an iPad:
+  see the iPad rung, `IPAD.md`.)
 - The name. "Marginalia" is a working name and the Desktop rung is the deadline for that —
   now a dated one: **M48**, after which it lives in an installer, a bundle id, a keychain
   entry and an update feed.
@@ -437,7 +435,7 @@ These apply to any project in this repo, not just Marginalia:
 
 Nothing above restates a rule that lives elsewhere. The load-bearing prior decisions are:
 CLAUDE.md settled decisions 4 (native shell deferred), 6 (vault is a one-way local
-projection), 10 (local-first with named exceptions); decisions.md 2026-07-27 "Future
-arcs" (the iPad gate is the loopback binding); PRODUCT.md "v1 scope" (multi-device and
-mobile are out). If a rung is taken, the amendment goes in those files — this document
+projection), 10 (local-first with named exceptions); decisions.md 2026-08-27 (the iPad
+reaches the dev server over Tailscale; the loopback gate was stale) and 2026-12-08 (the iPad
+app); PRODUCT.md "v1 scope" (mobile was out of v1; the iPad app is a later arc). If a rung is taken, the amendment goes in those files — this document
 records the ladder, not the ruling.

@@ -103,8 +103,10 @@ For each item of feedback, work through:
   scan, and the semantic scan's themes were three requests that are one piece of
   infrastructure. Spotting that is worth more than any individual decision.
 - **What is the real gate?** For future work, the blocker is rarely the feature. For
-  iPad drawing it is not drawing — it is that the server binds to loopback by deliberate
-  security decision. Name the gate, or the item will be "started" three times.
+  iPad drawing it was not drawing; it was reaching the server from the iPad at all. Name the
+  gate, or the item will be "started" three times. Then check it is still a gate: this one
+  was repeated in three documents for a month after Tailscale had already removed it
+  (decisions.md 2026-08-27).
 
 ## Ask the operator only what changes the work
 
