@@ -1,6 +1,8 @@
 import {
   ROLL_SAMPLE_COUNT,
   clipHalfPlane,
+  gutterCutLines,
+  rollCutAngles,
   sampleConeAt,
   type ConeFold,
   type Point,
@@ -119,10 +121,7 @@ function fanCuts(cone: ConeFold, psiMin: number, psiMax: number): number[] {
     if (psi > psiMin && psi < psiMax) cuts.push(psi);
   };
   push(0);
-  if (cone.arcAngle > 0) {
-    for (let i = 1; i < ROLL_SAMPLE_COUNT; i++) push((cone.arcAngle * i) / ROLL_SAMPLE_COUNT);
-    push(cone.arcAngle);
-  }
+  if (cone.arcAngle > 0) for (const psi of rollCutAngles(cone, ROLL_SAMPLE_COUNT)) push(psi);
   cuts.sort((a, b) => a - b);
   // Neighbours can collide when the leaf's own span cuts across a sample.
   return cuts.filter((psi, i) => i === 0 || psi - cuts[i - 1]! > 0);
@@ -181,12 +180,34 @@ function cutWedges(cone: ConeFold, width: number, height: number): Wedge[] {
   if (!Number.isFinite(psiMin) || !(psiMax > psiMin)) return [];
 
   const cuts = fanCuts(cone, psiMin, psiMax);
+  const lines = gutterCutLines(cone, width);
   const wedges: Wedge[] = [];
   for (let i = 0; i < cuts.length - 1; i++) {
     const poly = clipWedge(cone, rect, cuts[i]!, cuts[i + 1]!);
-    if (poly.length >= 3) wedges.push({ poly, psiLow: cuts[i]!, psiHigh: cuts[i + 1]! });
+    if (poly.length < 3) continue;
+    for (const piece of cutAcross(poly, lines)) wedges.push({ poly: piece, psiLow: cuts[i]!, psiHigh: cuts[i + 1]! });
   }
   return wedges;
+}
+
+/**
+ * A wedge cut further by lines of constant leaf x — the gutter hinge's
+ * strips (`gutterCutLines`). The gutter bends the sheet across its rulings, so
+ * a wedge is no longer flat where the bend runs through it. Every wedge is cut
+ * at the same lines, so neighbours still share their edges' vertices exactly.
+ */
+function cutAcross(poly: Point[], lines: number[]): Point[][] {
+  if (lines.length === 0) return [poly];
+  const pieces: Point[][] = [];
+  let rest = poly;
+  for (const x of [...lines].sort((a, b) => a - b)) {
+    const left = clipHalfPlane(rest, { x, y: 0 }, { x: 1, y: 0 });
+    if (left.length >= 3) pieces.push(left);
+    rest = clipHalfPlane(rest, { x, y: 0 }, { x: -1, y: 0 });
+    if (rest.length < 3) return pieces;
+  }
+  pieces.push(rest);
+  return pieces;
 }
 
 /** A point of the sheet's footprint, and how far the sheet floats above it. */
@@ -290,8 +311,19 @@ function shadows(
       }),
     ];
   };
+  // M49 §A: under a turn the part of the sheet that has not curled is off the
+  // page too, so its footprint joins the roll's — one polygon, still, so the
+  // two cannot compound where they meet. It follows the sheet's new pose and
+  // nothing else: same two shadows, same look.
+  // The low bound is the leaf's own smallest fan angle, not a large negative
+  // one: an angle a full turn below the crease *is* the crease.
+  // The gutter hinge lifts it too — the root off the gutter, and everything
+  // past the bend carried up with it.
+  const lifted = (cone.theta ?? 0) > 0 || (cone.gutter?.angle ?? 0) > 0 ? Math.min(0, ...rect.map((p) => sampleConeAt(cone, p).psi)) : 0;
+  // Past the binding, `unrolled` of the roll is already beyond the spine.
+  const tailFrom = cone.arcAngle - (cone.unrolled ?? 0);
   return {
-    rollShadow: flatten(deform(clipWedge(cone, rect, 0, cone.arcAngle))),
-    tailShadow: flatten(deform(clipWedge(cone, rect, cone.arcAngle, far))),
+    rollShadow: flatten(deform(clipWedge(cone, rect, lifted, tailFrom))),
+    tailShadow: flatten(deform(clipWedge(cone, rect, tailFrom, far))),
   };
 }

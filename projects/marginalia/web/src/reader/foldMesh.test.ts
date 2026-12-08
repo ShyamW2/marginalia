@@ -3,6 +3,7 @@ import { buildFoldMesh, type FoldMesh } from "./foldMesh.js";
 import {
   anchorPoint,
   computeConeFold,
+  computeTurnFold,
   sampleConeAt,
   spineEdgeForAnchor,
   syntheticFoldPointer,
@@ -201,5 +202,75 @@ describe("buildFoldMesh — the tessellation's own promises", () => {
     expect(cone).not.toBeNull();
     expect(buildFoldMesh(cone!, 460, 760)).not.toBeNull();
     expect(buildFoldMesh(cone!, 0, 0)).toBeNull();
+  });
+});
+
+describe("buildFoldMesh — a turned sheet (M49 §A)", () => {
+  function eachTurn(fn: (mesh: FoldMesh, cone: ConeFold, leaf: (typeof LEAVES)[number], anchor: FoldAnchor) => void) {
+    for (const leaf of LEAVES) {
+      for (const anchor of ANCHORS) {
+        for (const t of [0.2, 0.45, 0.7, 0.95, 1]) {
+          const cone = computeTurnFold(anchor, syntheticHingePointer(anchor, leaf.width, leaf.height, t), leaf.width, leaf.height);
+          expect(cone).not.toBeNull();
+          const mesh = buildFoldMesh(cone!, leaf.width, leaf.height);
+          expect(mesh).not.toBeNull();
+          fn(mesh!, cone!, leaf, anchor);
+        }
+      }
+    }
+  }
+
+  it("still covers the leaf exactly once, and every vertex is on the turned surface", () => {
+    eachTurn((mesh, cone, leaf) => {
+      let area = 0;
+      for (let t = 0; t < mesh.index.length / 3; t++) {
+        const [a, b, c] = tri(mesh, t);
+        const p = sourceAt(mesh, a);
+        const q = sourceAt(mesh, b);
+        const r = sourceAt(mesh, c);
+        area += Math.abs((q.x - p.x) * (r.y - p.y) - (r.x - p.x) * (q.y - p.y)) / 2;
+      }
+      expect(area / (leaf.width * leaf.height)).toBeCloseTo(1, 9);
+      for (let i = 0; i < mesh.vertexCount; i++) {
+        const { at, lift } = sampleConeAt(cone, sourceAt(mesh, i));
+        expect(mesh.position[i * 3]!).toBeCloseTo(at.x, 2);
+        expect(mesh.position[i * 3 + 1]!).toBeCloseTo(lift, 2);
+        expect(mesh.position[i * 3 + 2]!).toBeCloseTo(at.y, 2);
+      }
+    });
+  });
+
+  it("shows its back page, face up, once it has landed", () => {
+    // Turned by PI the printed side faces the far leaf, so every triangle is
+    // back-facing — which is what puts the back page on top with no new
+    // capture, exactly as the M27 tail does.
+    eachTurn((mesh, cone) => {
+      if (cone.theta !== Math.PI) return;
+      for (let t = 0; t < mesh.index.length / 3; t++) {
+        const [a, b, c] = tri(mesh, t);
+        const at = (i: number) => [mesh.position[i * 3]!, mesh.position[i * 3 + 2]!] as const;
+        const [p, q, r] = [at(a), at(b), at(c)];
+        const up = (q[1] - p[1]) * (r[0] - p[0]) - (q[0] - p[0]) * (r[1] - p[1]);
+        if (Math.abs(up) < 1e-6) continue;
+        expect(up).toBeLessThan(0);
+      }
+    });
+  });
+
+  it("throws the lifted flat part's shadow too, and none once the sheet has landed", () => {
+    eachTurn((mesh, cone) => {
+      expect(mesh.rollShadow.length / 3).toBeGreaterThanOrEqual(3);
+      expect(mesh.rollShadow.length / 3).toBeLessThanOrEqual(6);
+      if (cone.theta === Math.PI) {
+        for (let i = 2; i < mesh.rollShadow.length; i += 3) expect(mesh.rollShadow[i]!).toBeLessThan(0.01);
+      }
+    });
+    // Mid-turn the footprint reaches back to the spine, where the M27 roll's
+    // started at the crease.
+    const cone = computeTurnFold({ edge: "right", t: 0.5 }, syntheticHingePointer({ edge: "right", t: 0.5 }, 460, 760, 0.45), 460, 760)!;
+    const mesh = buildFoldMesh(cone, 460, 760)!;
+    const xs: number[] = [];
+    for (let i = 0; i < mesh.rollShadow.length; i += 3) xs.push(mesh.rollShadow[i]!);
+    expect(Math.min(...xs)).toBeCloseTo(0, 3);
   });
 });

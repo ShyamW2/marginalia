@@ -1,0 +1,52 @@
+/* M49 §B: the whole bottom rail is the hit target; the grip is what shows it.
+   Raised over the books (their own z-index is their stacking rank), but under
+   a hovered book (`BookObject.tsx`'s 100000), whose info strip may hang over
+   the rail. */
+.handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 16px;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.grip {
+  width: 56px;
+  height: 6px;
+  border-radius: var(--control-radius-icon);
+  background: var(--control-bg);
+  border: var(--control-border-width) solid var(--control-border-color);
+  box-shadow: var(--control-shadow-rest);
+  opacity: 0.55;
+  transition:
+    opacity var(--duration-standard, 160ms) var(--ease-standard, ease),
+    width var(--duration-standard, 160ms) var(--ease-standard, ease),
+    background var(--duration-standard, 160ms) var(--ease-standard, ease),
+    box-shadow var(--duration-standard, 160ms) var(--ease-standard, ease);
+}
+
+.handle:hover .grip,
+.handle:active .grip {
+  opacity: 1;
+  width: 88px;
+  background: var(--control-bg-hover);
+  box-shadow: var(--control-shadow-hover);
+}
+
+.handle:active .grip {
+  background: var(--control-bg-pressed);
+  box-shadow: var(--control-shadow-pressed);
+}
+
+.handle:focus-visible .grip {
+  opacity: 1;
+  width: 88px;
+  box-shadow: var(--control-focus-ring);
+}

@@ -35,6 +35,17 @@
   -webkit-touch-callout: none;
 }
 
+/* M49 §B: a flex column so the cover `<img>` is laid out as a block. Inline,
+   it left a 4px baseline gap under the cover, which made the book element
+   256px tall around a 252px book: the hit target reached past the cover, and
+   CSS rotated it about a point 2px below the one the 3D book yaws about. The
+   desk's rim clamp (`deskBounds.ts`) measures the cover, so the element has to
+   be exactly the cover. */
+.coverArt {
+  display: flex;
+  flex-direction: column;
+}
+
 .coverArtHidden {
   opacity: 0;
   transition: opacity var(--duration-standard) var(--ease-standard);

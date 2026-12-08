@@ -679,6 +679,36 @@ export interface ConeFold {
    * circle: a bound sheet's corner cannot change its distance from the apex,
    * which is why the apex is solved from the drag rather than given. */
   anchorRadius: number;
+  /** M49 §A: a rigid rotation of the whole deformed sheet about the spine,
+   * applied after the cone — 0 at rest, `PI` turned. Absent means 0, which is
+   * the M27 model exactly. See `turnAboutSpine`. */
+  theta?: number;
+  /** M49 §A, decision 4: how much of the height the rotation adds is kept,
+   * 0..1. A rigid page is 1; less keeps a page that stands up toward a camera
+   * hung over it inside the frame (`maxTurnRise`). Absent means 1. */
+  rise?: number;
+  /** The gutter hinge (operator, 2026-09-18, after judging the turn): the
+   * strip of sheet next to the spine bends up off the page while the rest of
+   * the sheet keeps the M27 cone's curl, carried up by the bend. Absent means
+   * no bend. See `gutterBend`. */
+  gutter?: GutterHinge;
+  /** Past the binding (operator, 2026-09-18): how much of the roll, as fan
+   * angle, has already turned up into the spine. Only ever set with the
+   * crease *at* the binding (`creaseAngle` 0), by `computeConeFold` with
+   * `unroll`. The roll keeps its size; the sheet leaves the spine at the
+   * roll's own tangent there, and the rest of the roll and the tail follow.
+   * Absent or 0 is the M27 cone. See `rollSampleAt`. */
+  unrolled?: number;
+}
+
+/** `ConeFold.gutter`: how far the sheet's root leaves the page, and over how
+ * wide a strip it bends back to the cone's own shape. */
+export interface GutterHinge {
+  /** The sheet's angle off the page at the spine, radians. */
+  angle: number;
+  /** How far from the spine, in leaf px, the bend has run out — past it the
+   * sheet is the cone's, translated. */
+  zone: number;
 }
 
 /** Angle of `v` measured from `spineDir`, in the winding direction. Always in
@@ -704,6 +734,59 @@ function coneAngularOffset(cone: ConeFold, psi: number): number {
 }
 
 /**
+ * M49 §A: the page-turn model's second half (Hong, Stein & Lorincz, "Turning
+ * pages of 3D electronic books", 2006 — a conical deformation plus a rotation
+ * about the spine). The cone curls the sheet; this turns the curled sheet
+ * over, rigidly, about the binding.
+ *
+ * In the plane perpendicular to the spine a point is `a` from it (positive
+ * into the leaf) at height `lift`; turning by `theta` sends it to
+ * `a cos − lift sin` at `a sin + lift cos`. The spine (`a = 0`, `lift = 0`)
+ * never moves, at any angle, and `theta = PI` lays a flat sheet exactly on
+ * its own mirror across the spine — the facing leaf — at zero height.
+ *
+ * `rise` scales only the height the *rotation* adds (decision 4: the sheet
+ * may rise as far as looks right while it stays in frame). It leaves the
+ * ground projection alone, so the anchor still lands where the rigid turn
+ * would put it, and `theta = 0` stays exactly the M27 cone whatever `rise` is.
+ *
+ * The one physical liberty: a curl carried past the half-turn points its lift
+ * into the far leaf, and the result is floored at the page. The solver lets
+ * the curl go before the landing, so this only trims what is already slight.
+ */
+function turnAboutSpine(cone: ConeFold, at: Point, lift: number): { at: Point; lift: number } {
+  const theta = cone.theta ?? 0;
+  if (theta === 0) return { at, lift };
+  const side = leafSide(cone);
+  const a = side * (at.x - cone.apex.x);
+  const cos = Math.cos(theta);
+  const sin = Math.sin(theta);
+  const turnedA = a * cos - lift * sin;
+  const risen = a * sin + lift * cos;
+  const rise = cone.rise ?? 1;
+  return {
+    at: { x: cone.apex.x + side * turnedA, y: at.y },
+    lift: Math.max(0, lift + rise * (risen - lift)),
+  };
+}
+
+/** +1 when the leaf lies at larger x than its spine, -1 when smaller. Read
+ * from the fan's own orientation, which puts every leaf point at a positive
+ * angle. The apex's x *is* the spine's, exactly, however far down the spine
+ * the apex has been held. */
+function leafSide(cone: ConeFold): number {
+  return -cone.winding * Math.sign(cone.spineDir.y);
+}
+
+/** The sheet's tangent angle once turned: the cone's own plus the turn,
+ * folded back into `[0, PI]` — a sheet tilted past face-down is lit as the
+ * same tilt the other way. */
+function turnedPhi(cone: ConeFold, phi: number): number {
+  const total = phi + (cone.theta ?? 0);
+  return total > Math.PI ? 2 * Math.PI - total : total;
+}
+
+/**
  * Where a leaf point ends up on the cone, projected orthographically — the
  * cone's `deformPoint`.
  *
@@ -713,18 +796,21 @@ function coneAngularOffset(cone: ConeFold, psi: number): number {
  * all: **the spine edge is fixed by construction rather than by a clamp.**
  */
 export function deformPointOnCone(cone: ConeFold, p: Point): Point {
+  if (hasGutter(cone) || cone.unrolled) return sampleConeAt(cone, p).at;
   const v = { x: p.x - cone.apex.x, y: p.y - cone.apex.y };
   const r = Math.hypot(v.x, v.y);
-  if (r < 1e-9) return { x: p.x, y: p.y };
+  if (r < 1e-9) return turnAboutSpine(cone, { x: p.x, y: p.y }, 0).at;
   const phi = coneAngle(cone, v);
   const turned = cone.creaseAngle + coneAngularOffset(cone, phi - cone.creaseAngle);
   const cos = Math.cos(turned);
   const sin = Math.sin(turned) * cone.winding;
   // Rebuild the point on its (rotated) ruling, same radius.
-  return {
+  const at = {
     x: cone.apex.x + r * (cone.spineDir.x * cos - cone.spineDir.y * sin),
     y: cone.apex.y + r * (cone.spineDir.y * cos + cone.spineDir.x * sin),
   };
+  if (!cone.theta) return at;
+  return turnAboutSpine(cone, at, coneCurlLiftAt(cone, p)).at;
 }
 
 /**
@@ -736,6 +822,14 @@ export function deformPointOnCone(cone: ConeFold, p: Point): Point {
  * sheet off its binding.
  */
 export function coneLiftAt(cone: ConeFold, p: Point): number {
+  if (hasGutter(cone) || cone.unrolled) return sampleConeAt(cone, p).lift;
+  if (!cone.theta) return coneCurlLiftAt(cone, p);
+  return turnAboutSpine(cone, deformPointOnCone({ ...cone, theta: 0 }, p), coneCurlLiftAt(cone, p)).lift;
+}
+
+/** The cone's own lift, before any turn about the spine. */
+function coneCurlLiftAt(cone: ConeFold, p: Point): number {
+  if (cone.unrolled) return sampleCurlAt(cone, p).lift;
   const v = { x: p.x - cone.apex.x, y: p.y - cone.apex.y };
   const r = Math.hypot(v.x, v.y);
   if (r < 1e-9 || cone.arcAngle <= 0) return 0;
@@ -898,10 +992,166 @@ export interface ConeSample {
 }
 
 export function sampleConeAt(cone: ConeFold, p: Point): ConeSample {
+  const flat = hasGutter(cone) ? gutterBend(cone, p, sampleCurlAt(cone, p)) : sampleCurlAt(cone, p);
+  if (!cone.theta) return flat;
+  const turned = turnAboutSpine(cone, flat.at, flat.lift);
+  return { at: turned.at, lift: turned.lift, phi: turnedPhi(cone, flat.phi), psi: flat.psi };
+}
+
+function hasGutter(cone: ConeFold): boolean {
+  return !!cone.gutter && cone.gutter.angle !== 0 && cone.gutter.zone > 0;
+}
+
+/** How much of the gutter's bend is still in the sheet's direction at `s` of
+ * the way across its zone: all of it at the spine, none past the zone, and
+ * smooth at both ends so the bend has no kink. */
+function gutterWeight(s: number): number {
+  if (s <= 0) return 1;
+  if (s >= 1) return 0;
+  return 1 - s * s * (3 - 2 * s);
+}
+
+/** Steps the bend is integrated in along a row. The zone is a few hundred px
+ * and the bend a few tens of degrees; more changes nothing visible. */
+const GUTTER_STEPS = 12;
+
+/**
+ * The gutter hinge: bend the curled sheet's root up off the page, in the
+ * plane perpendicular to the spine, and carry everything past the bend along
+ * unchanged in shape.
+ *
+ * Each row of the leaf (fixed `y`) is a curve in that plane, `a` from the
+ * spine and `lift` above the page, parametrised by leaf distance from the
+ * spine `u` — which is its arc length, the sheet being inextensible. The bend
+ * turns the curve's tangent at `u` by `angle · gutterWeight(u / zone)`, so the
+ * root leaves the spine at `angle` and is back to the cone's own direction by
+ * the zone's edge:
+ *
+ *   bent(u) = ∫₀ᵘ R(angle · w) t ds = cone(u) + ∫₀ᵘ (R(angle · w) − I) t ds
+ *
+ * Past the zone the integrand is zero, so the rest of the sheet — the roll and
+ * the tail — is the cone's exactly, moved up and a little across. It is a
+ * bend, not a rotation: nothing past the zone is tipped, so a tail lying over
+ * the facing leaf rises with the root instead of being swung into the page.
+ *
+ * The spine (`u = 0`) never moves, and `angle = 0` is the cone bit for bit.
+ * The anchor does move (the carry), which `computeGutterFold` solves back out.
+ */
+function gutterBend(cone: ConeFold, p: Point, sample: ConeSample): ConeSample {
+  const { angle, zone } = cone.gutter!;
+  const side = leafSide(cone);
+  const spineX = cone.apex.x;
+  const u = side * (p.x - spineX);
+  if (u <= 0) return sample;
+  const end = Math.min(u, zone);
+  const rowAt = (s: number) => {
+    const q = s === u ? sample : sampleCurlAt(cone, { x: spineX + side * s, y: p.y });
+    return { a: side * (q.at.x - spineX), z: q.lift };
+  };
+  let prev = rowAt(0);
+  let da = 0;
+  let dz = 0;
+  for (let i = 1; i <= GUTTER_STEPS; i++) {
+    const cur = rowAt(i === GUTTER_STEPS ? end : (end * i) / GUTTER_STEPS);
+    const beta = angle * gutterWeight((end * (i - 0.5)) / GUTTER_STEPS / zone);
+    const cos = Math.cos(beta);
+    const sin = Math.sin(beta);
+    const stepA = cur.a - prev.a;
+    const stepZ = cur.z - prev.z;
+    da += stepA * (cos - 1) - stepZ * sin;
+    dz += stepA * sin + stepZ * (cos - 1);
+    prev = cur;
+  }
+  const a = side * (sample.at.x - spineX) + da;
+  const tilt = sample.phi + angle * gutterWeight(u / zone);
+  return {
+    at: { x: spineX + side * a, y: sample.at.y },
+    lift: Math.max(0, sample.lift + dz),
+    phi: tilt > Math.PI ? 2 * Math.PI - tilt : tilt,
+    psi: sample.psi,
+  };
+}
+
+/** Where, in leaf fan angle past the crease, the roll's own samples fall —
+ * shifted by `unrolled`, since that much of the roll is already past the
+ * spine. What the mesh cuts at (`foldMesh.ts`). */
+export function rollCutAngles(cone: ConeFold, samples: number): number[] {
+  const shift = cone.unrolled ?? 0;
+  const cuts: number[] = [];
+  for (let i = 1; i <= samples; i++) cuts.push((cone.arcAngle * i) / samples - shift);
+  return cuts;
+}
+
+/** Strips the gutter's bend is drawn in (`foldMesh.ts`): the bend curves
+ * the sheet *across* its rulings, which the fan alone draws as straight. */
+const GUTTER_STRIPS = 8;
+
+/**
+ * Where a mesh must be cut, as leaf x, so the gutter's bend reads as a curve:
+ * lines parallel to the spine across the bend's zone. Empty when there is no
+ * bend. Past the zone the bend is a translation, so nothing more is needed.
+ */
+export function gutterCutLines(cone: ConeFold, width: number): number[] {
+  if (!hasGutter(cone)) return [];
+  const side = leafSide(cone);
+  const lines: number[] = [];
+  for (let k = 1; k <= GUTTER_STRIPS; k++) {
+    const x = cone.apex.x + side * ((cone.gutter!.zone * k) / GUTTER_STRIPS);
+    if (x > 0 && x < width) lines.push(x);
+  }
+  return lines;
+}
+
+/**
+ * The cone's cross-section at fan angle `psi` past the crease: its angular
+ * offset (`coneAngularOffset`), its height per unit of arc, and its tangent.
+ *
+ * What `unrolled` reads. **Past the binding** the crease cannot move, and the
+ * M27 cone simply stopped there, the roll parked a roll's width short of the
+ * spine however far the hand went on (the operator's "won't curl past a
+ * certain point", 2026-09-18). A page does not stop: its root lifts off the
+ * spine and more of it comes over. That is this same roll, entered `shift` of
+ * the way along and moved so the spine stays on the page — the point at
+ * `shift` is the spine, leaving it at the roll's tangent there. As `shift`
+ * runs from 0 to the whole arc the root stands up and lies over, the roll
+ * keeps its size, and at the end every point is on the tail at zero height:
+ * the facing leaf, exactly. It is a translation in the cross-section, so it
+ * bends nothing that was not already bent.
+ */
+function rollSampleAt(cone: ConeFold, psi: number): { o: number; z: number; phi: number } {
+  const { arcAngle } = cone;
+  if (psi <= 0 || arcAngle <= 0) return { o: psi, z: 0, phi: 0 };
+  if (psi >= arcAngle) return { o: arcAngle * ROLL_END.o - (psi - arcAngle), z: ROLL_END.z, phi: Math.PI };
+  const sample = profileAt((psi / arcAngle) * ROLL_SAMPLES);
+  return { o: arcAngle * sample.o, z: sample.z, phi: sample.phi };
+}
+
+/** `sampleConeAt` before any turn about the spine: the M27 cone alone. */
+function sampleCurlAt(cone: ConeFold, p: Point): ConeSample {
   const v = { x: p.x - cone.apex.x, y: p.y - cone.apex.y };
   const r = Math.hypot(v.x, v.y);
   if (r < 1e-9) return { at: { x: p.x, y: p.y }, lift: 0, phi: 0, psi: -cone.creaseAngle };
   const psi = coneAngle(cone, v) - cone.creaseAngle;
+  const shift = cone.unrolled ?? 0;
+  if (shift > 0 && cone.arcAngle > 0) {
+    // Past the binding: the roll entered `shift` of the way along, and every
+    // point measured from where the spine sits on it — so the spine stays on
+    // the page and the root leaves it at the roll's own tangent there.
+    const base = rollSampleAt(cone, shift);
+    const here = rollSampleAt(cone, psi + shift);
+    const turned = cone.creaseAngle + here.o - base.o;
+    const cos = Math.cos(turned);
+    const sin = Math.sin(turned) * cone.winding;
+    return {
+      at: {
+        x: cone.apex.x + r * (cone.spineDir.x * cos - cone.spineDir.y * sin),
+        y: cone.apex.y + r * (cone.spineDir.y * cos + cone.spineDir.x * sin),
+      },
+      lift: Math.max(0, r * cone.arcAngle * (here.z - base.z)),
+      phi: here.phi,
+      psi,
+    };
+  }
   const turned = cone.creaseAngle + coneAngularOffset(cone, psi);
   const cos = Math.cos(turned);
   const sin = Math.sin(turned) * cone.winding;
@@ -993,6 +1243,7 @@ export function computeConeFold(
   height: number,
   arcTarget: number = curlArcLength(width, height),
   arcRadiusMode: ArcRadiusMode = "anchor",
+  unroll = false,
 ): ConeFold | null {
   const c = anchorPoint(anchor, width, height);
   const reached = constrainToSpineHinge(anchor, pointer, width, height);
@@ -1048,6 +1299,27 @@ export function computeConeFold(
   // tail, and must land at `anchorAngle - sweep`.
   const creaseToAnchor = (sweep + arcAngle * (1 + ROLL_END.o)) / 2;
 
+  // Past the binding, with `unroll`: instead of parking, the roll turns up
+  // into the spine (`rollSampleAt`) by however much puts the anchor under the
+  // pointer. The anchor's angle is `o(anchor + d) - o(d)`, which falls
+  // monotonically from the parked pose (d = 0) to its own mirror (d = the
+  // whole arc) — the lens's far edge — so a bisection always finds it.
+  if (unroll && anchorAngle - creaseToAnchor < 0 && arcAngle > 0) {
+    const pinned: ConeFold = { ...probe, arcAngle };
+    const landsAt = (d: number) => rollSampleAt(pinned, anchorAngle + d).o - rollSampleAt(pinned, d).o;
+    let low = 0;
+    let high = arcAngle;
+    if (landsAt(high) >= pointerAngle) low = high;
+    else {
+      for (let i = 0; i < 40; i++) {
+        const mid = (low + high) / 2;
+        if (landsAt(mid) > pointerAngle) low = mid;
+        else high = mid;
+      }
+    }
+    return { ...pinned, unrolled: low };
+  }
+
   return {
     apex,
     spineDir,
@@ -1061,6 +1333,438 @@ export function computeConeFold(
     arcAngle,
     anchorRadius,
   };
+}
+
+// ---------------------------------------------------------------------------
+// The gutter hinge — M49 §A, after the operator judged the turn (2026-09-18)
+// ---------------------------------------------------------------------------
+
+/**
+ * The operator's verdict on the turn: the rotation about the spine is too
+ * rigid as a whole, but the way the sheet's root *leaves the gutter* is right.
+ * So keep the M27 cone for the curl and the travel, and late in the turn let
+ * only the strip next to the spine hinge up (`gutterBend`). All knobs are the
+ * operator's, set in `harness/pageCone.html?sheet=gutter`.
+ */
+export interface GutterOptions {
+  /** The most the root lifts off the page, radians. */
+  angle: number;
+  /** The bend's strip, as a fraction of the leaf width. */
+  zone: number;
+  /** Progress (`HingeRelease.progress`) at which the hinge starts to open. */
+  from: number;
+  /** Progress at which it is fully open. From there it closes again, and is
+   * shut by the landing, which is what keeps the landing the M27 one. */
+  peak: number;
+}
+
+export const DEFAULT_GUTTER_OPTIONS: GutterOptions = {
+  angle: (40 * Math.PI) / 180,
+  zone: 0.3,
+  from: 0.6,
+  peak: 0.8,
+};
+
+/** The gutter's angle at a point in the turn: shut until `from`, opening
+ * smoothly to `angle` at `peak`, shutting smoothly again by progress 1. */
+export function gutterAngleAt(progress: number, options: GutterOptions): number {
+  const smooth = (t: number) => {
+    const c = Math.min(1, Math.max(0, t));
+    return c * c * (3 - 2 * c);
+  };
+  const { from, peak, angle } = options;
+  if (progress <= from || progress >= 1) return 0;
+  if (progress < peak) return angle * smooth((progress - from) / Math.max(1e-6, peak - from));
+  return angle * (1 - smooth((progress - peak) / Math.max(1e-6, 1 - peak)));
+}
+
+/**
+ * Solve a drag as the M27 cone plus the gutter hinge, keeping the cone's
+ * promise: **the anchor lands under the pointer**, as far as a bound sheet can
+ * reach it.
+ *
+ * The hinge's angle is read off the real pointer's progress, so it is a
+ * function of the gesture alone. The bend then carries the anchor a little
+ * further across the spine than the cone put it, so the cone is re-solved for
+ * a pointer pulled back by that carry — the carry barely changes with so small
+ * a correction, so a few rounds settle it well under a pixel.
+ */
+export function computeGutterFold(
+  anchor: FoldAnchor,
+  pointer: Point,
+  width: number,
+  height: number,
+  arcTarget: number = curlArcLength(width, height),
+  arcRadiusMode: ArcRadiusMode = "anchor",
+  options: GutterOptions = DEFAULT_GUTTER_OPTIONS,
+  unroll = false,
+): ConeFold | null {
+  let cone = computeConeFold(anchor, pointer, width, height, arcTarget, arcRadiusMode, unroll);
+  if (!cone) return null;
+  const release = hingeRelease(anchor, pointer, width, height, arcTarget);
+  const angle = release ? gutterAngleAt(release.progress, options) : 0;
+  if (angle === 0) return cone;
+  const gutter: GutterHinge = { angle, zone: options.zone * width };
+  const c = anchorPoint(anchor, width, height);
+  const target = constrainToSpineHinge(anchor, pointer, width, height);
+  let virtual = target;
+  for (let i = 0; i < 4; i++) {
+    const landed = sampleConeAt({ ...cone, gutter }, c).at;
+    const miss = landed.x - target.x;
+    if (Math.abs(miss) < 0.05) break;
+    virtual = { x: virtual.x - miss, y: virtual.y };
+    cone = computeConeFold(anchor, virtual, width, height, arcTarget, arcRadiusMode, unroll) ?? cone;
+  }
+  return { ...cone, gutter };
+}
+
+// ---------------------------------------------------------------------------
+// The turn — M49 §A, "the whole page turn"
+// ---------------------------------------------------------------------------
+
+/**
+ * The knobs of the turn, all of them the operator's to set by feel in
+ * `harness/pageCone.html` (TASKS.md M49 §A's design gate). None is a physical
+ * constant; the defaults are a starting point, not a ruling.
+ */
+export interface TurnOptions {
+  /** Share of the height the rotation adds that is kept (`ConeFold.rise`).
+   * The reader passes `maxTurnRise`'s answer for its own layout. */
+  rise: number;
+  /** How far the cone's own drag may run, as a multiple of `arcTarget` — the
+   * curl the sheet carries while the rotation does the travelling. */
+  curl: number;
+  /** Fraction of the turn (of `PI`) at which the curl starts to let go. It is
+   * gone by the landing, which is what makes the landing flat. */
+  relaxFrom: number;
+  arcRadiusMode: ArcRadiusMode;
+}
+
+export const DEFAULT_TURN_OPTIONS: TurnOptions = {
+  rise: 1,
+  curl: 0.9,
+  relaxFrom: 0.55,
+  arcRadiusMode: "anchor",
+};
+
+/** How much of its curl the sheet still carries at `theta`: all of it until
+ * `relaxFrom`, none at the landing, smoothly between. */
+export function turnCurlAt(theta: number, relaxFrom: number): number {
+  const start = Math.min(1, Math.max(0, relaxFrom)) * Math.PI;
+  if (theta <= start) return 1;
+  if (theta >= Math.PI) return 0;
+  const t = (theta - start) / (Math.PI - start);
+  return 1 - t * t * (3 - 2 * t);
+}
+
+/** How far from the spine the anchor may sit at height-on-the-page `y` and
+ * still be inside `constrainToSpineHinge`'s lens: both spine corners at no
+ * more than their resting distance. */
+function lensHalfWidthAt(anchorAt: Point, spineX: number, height: number, y: number): number {
+  let limit = Infinity;
+  for (const cornerY of [0, height]) {
+    const r2 = (anchorAt.x - spineX) ** 2 + (anchorAt.y - cornerY) ** 2;
+    limit = Math.min(limit, Math.sqrt(Math.max(0, r2 - (y - cornerY) ** 2)));
+  }
+  return limit;
+}
+
+/** A cone that curls nothing: the sheet flat, for a turn to carry rigidly. */
+function flatCone(anchor: FoldAnchor, width: number, height: number): ConeFold {
+  const c = anchorPoint(anchor, width, height);
+  const spineX = spineEdgeForAnchor(anchor) === "left" ? 0 : width;
+  const apex = { x: spineX, y: -FAR_APEX_DIAGONALS * Math.hypot(width, height) };
+  const spineDir = { x: 0, y: 1 };
+  // The sense that puts the leaf at positive angles, as `computeConeFold`
+  // chooses it.
+  const winding = spineX === 0 ? -1 : 1;
+  return {
+    apex,
+    spineDir,
+    winding,
+    creaseAngle: Math.PI,
+    arcAngle: 0,
+    anchorRadius: Math.hypot(c.x - apex.x, c.y - apex.y),
+  };
+}
+
+/**
+ * Solve a drag as a **turn**: how far the sheet has swung over the spine, and
+ * the curl it carries while it does, such that the grabbed anchor lands under
+ * the pointer — as far as a bound sheet can reach it, exactly as
+ * `computeConeFold` promises.
+ *
+ * ⚠️ **The rotation and the cone must not both carry the sheet across.** The
+ * M27 cone alone moves the anchor all the way to its mirror; add a turn of
+ * `PI` on top and the page ends up back where it started. So here the turn
+ * does the travelling and the cone is handed a *virtual* drag that only ever
+ * curls: it keeps the pointer's height on the page (the turn leaves height
+ * alone, so that part lands exactly) and pulls in from the lens's edge by at
+ * most `curl · arcTarget`. The turn angle is then the one unknown, solved by
+ * bisection on the anchor's ground position across the spine:
+ *
+ * - at `theta = 0` the anchor sits at or beyond the pointer (the curl is
+ *   capped so it cannot overshoot a shallow drag), and
+ * - at `theta = PI`, with the curl let go, it sits at its own mirror, which is
+ *   as far across as the lens lets any pointer go,
+ *
+ * so a root always exists. At the landing the curl is zero and the pointer is
+ * the mirror, so the sheet is the flat leaf turned by exactly `PI`: every
+ * point on its own mirror at zero height, which is the facing leaf, pixel for
+ * pixel. `settleArc`'s relax is no longer what lands a turn.
+ *
+ * `progress` for a turn is `theta / PI`.
+ */
+export function computeTurnFold(
+  anchor: FoldAnchor,
+  pointer: Point,
+  width: number,
+  height: number,
+  arcTarget: number = curlArcLength(width, height),
+  options: TurnOptions = DEFAULT_TURN_OPTIONS,
+): ConeFold | null {
+  const c = anchorPoint(anchor, width, height);
+  const reached = constrainToSpineHinge(anchor, pointer, width, height);
+  if (Math.hypot(reached.x - c.x, reached.y - c.y) < 0.01) return null;
+
+  const spineX = spineEdgeForAnchor(anchor) === "left" ? 0 : width;
+  const side = spineX === 0 ? 1 : -1;
+  const across = side * (reached.x - spineX);
+  const halfWidth = Math.max(lensHalfWidthAt(c, spineX, height, reached.y), Math.abs(across));
+  const curlTravel = Math.max(0, Math.min(options.curl * arcTarget, halfWidth - across));
+
+  const solveAt = (theta: number): { cone: ConeFold; across: number } => {
+    const pull = curlTravel * turnCurlAt(theta, options.relaxFrom);
+    const virtual = { x: spineX + side * (halfWidth - pull), y: reached.y };
+    const curled =
+      computeConeFold(anchor, virtual, width, height, arcTarget, options.arcRadiusMode) ??
+      flatCone(anchor, width, height);
+    const cone: ConeFold = { ...curled, theta, rise: options.rise };
+    const flat = sampleCurlAt(curled, c);
+    const turned = turnAboutSpine(cone, flat.at, flat.lift);
+    return { cone, across: side * (turned.at.x - spineX) };
+  };
+
+  // Snapped at both ends: next to the landing the anchor hardly moves as the
+  // angle changes (the derivative is `sin theta`), so a pointer a rounding
+  // error short of the mirror would otherwise solve to an angle visibly short
+  // of `PI` and the sheet would not quite land.
+  const snap = 1e-6;
+  let low = 0;
+  let high = Math.PI;
+  let best = solveAt(0);
+  if (best.across <= across + snap) return best.cone;
+  const end = solveAt(Math.PI);
+  if (end.across >= across - snap) return end.cone;
+  for (let i = 0; i < 48; i++) {
+    const mid = (low + high) / 2;
+    best = solveAt(mid);
+    if (best.across > across) low = mid;
+    else high = mid;
+  }
+  return best.cone;
+}
+
+/**
+ * A **released** turn, finishing on its own: the pointer `t` of the way (0..1,
+ * eased by the caller) from where the hand let go to the fully turned pose —
+ * the anchor's mirror across the spine — or back to rest.
+ *
+ * A straight path, where the M27 hinge had to swing about its apex: here the
+ * turn angle is solved from the pointer rather than carried by it, so nothing
+ * about the path has to preserve the cone. It is always reachable, because
+ * `constrainToSpineHinge`'s lens is convex and both ends lie on it. And it
+ * lands exactly: at the mirror `computeTurnFold` has let the curl go and
+ * turned by `PI`, and at rest there is no fold at all.
+ */
+export function turnSettlePointer(
+  anchor: FoldAnchor,
+  width: number,
+  height: number,
+  released: Point,
+  toTurned: boolean,
+  t: number,
+): Point {
+  const from = constrainToSpineHinge(anchor, released, width, height);
+  const to = toTurned ? syntheticHingePointer(anchor, width, height, 1) : anchorPoint(anchor, width, height);
+  const s = Math.min(1, Math.max(0, t));
+  return { x: from.x + (to.x - from.x) * s, y: from.y + (to.y - from.y) * s };
+}
+
+/**
+ * The layout a turn is drawn in: the leaf's rect on screen, which edge its
+ * spine is, and the camera it is seen through (`deskViewFrame`'s).
+ */
+export interface TurnFrame {
+  leafLeft: number;
+  leafTop: number;
+  leafWidth: number;
+  leafHeight: number;
+  spine: "left" | "right";
+  viewportWidth: number;
+  viewportHeight: number;
+  /** The camera's height over the page, `deskPerspectiveDistance`. */
+  distance: number;
+}
+
+/**
+ * Where a sheet point at leaf px `at`, `lift` above the page, lands on screen
+ * through the camera — the same construction `deskCameraFrame` builds: the
+ * page is 1:1, and height magnifies about the viewport's centre.
+ */
+export function projectTurnPoint(frame: TurnFrame, at: Point, lift: number): Point {
+  const cx = frame.viewportWidth / 2;
+  const cy = frame.viewportHeight / 2;
+  const scale = frame.distance / Math.max(1e-6, frame.distance - lift);
+  return {
+    x: cx + (frame.leafLeft + at.x - cx) * scale,
+    y: cy + (frame.leafTop + at.y - cy) * scale,
+  };
+}
+
+/**
+ * How far past the viewport a turning sheet's corners go, in screen px, because
+ * of how high they have risen — 0 when the rise keeps the sheet in frame.
+ *
+ * Only corners whose ground position is on screen count: a point already out
+ * of frame cannot be pushed out of it. And when the turn **lands** off-screen
+ * — a single-page leaf turns onto a mirror beside the card, which most
+ * layouts put partly past the window's side — the sheet leaves sideways by
+ * design, with or without any rise, so only the top and bottom edges are held
+ * to the frame there. Everywhere else both axes are.
+ */
+export function turnOverflow(frame: TurnFrame, theta: number, rise: number, extraLift = 0): number {
+  const cone: ConeFold = {
+    ...flatCone(frame.spine === "left" ? "topRight" : "topLeft", frame.leafWidth, frame.leafHeight),
+    theta,
+    rise,
+  };
+  const mirrorLeft =
+    frame.spine === "left" ? frame.leafLeft - frame.leafWidth : frame.leafLeft + frame.leafWidth;
+  const landsOffscreen = mirrorLeft < 0 || mirrorLeft + frame.leafWidth > frame.viewportWidth;
+  let worst = 0;
+  for (const corner of [
+    { x: 0, y: 0 },
+    { x: frame.leafWidth, y: 0 },
+    { x: frame.leafWidth, y: frame.leafHeight },
+    { x: 0, y: frame.leafHeight },
+  ]) {
+    const turned = turnAboutSpine(cone, corner, 0);
+    const ground = projectTurnPoint(frame, turned.at, 0);
+    if (ground.x < 0 || ground.x > frame.viewportWidth || ground.y < 0 || ground.y > frame.viewportHeight) {
+      continue;
+    }
+    const lifted = projectTurnPoint(frame, turned.at, turned.lift + extraLift);
+    const vertical = Math.max(0, -lifted.y, lifted.y - frame.viewportHeight);
+    const horizontal = landsOffscreen ? 0 : Math.max(0, -lifted.x, lifted.x - frame.viewportWidth);
+    worst = Math.max(worst, vertical, horizontal);
+  }
+  return worst;
+}
+
+/**
+ * The largest `rise` that keeps a turning sheet inside the frame at every
+ * angle — decision 4's bar, "the sheet may rise as far as looks right,
+ * provided it stays in frame", as a number the reader can pass straight to
+ * `TurnOptions.rise`.
+ *
+ * `extraLift` is headroom for the curl, which rides on top of the rotation.
+ * Sampled at `samples` angles; a flat sheet's projected corners move smoothly
+ * with the angle, so a few dozen is far past what the answer's precision
+ * needs.
+ */
+export function maxTurnRise(frame: TurnFrame, extraLift = 0, samples = 48): number {
+  const fits = (rise: number) => {
+    for (let i = 1; i < samples; i++) {
+      if (turnOverflow(frame, (Math.PI * i) / samples, rise, extraLift) > 0.5) return false;
+    }
+    return true;
+  };
+  if (fits(1)) return 1;
+  if (!fits(0)) return 0;
+  let low = 0;
+  let high = 1;
+  for (let i = 0; i < 24; i++) {
+    const mid = (low + high) / 2;
+    if (fits(mid)) low = mid;
+    else high = mid;
+  }
+  return low;
+}
+
+/**
+ * How far a solved sheet — curl and all — goes past the viewport, by the same
+ * rules as `turnOverflow`.
+ *
+ * The leaf's boundary is enough: every ruling of the cone is a straight
+ * segment from boundary to boundary with its height linear along it, and a
+ * camera maps a straight segment to a straight segment, so nothing inside the
+ * leaf can project further out than the edge it runs to.
+ */
+export function turnSheetOverflow(frame: TurnFrame, cone: ConeFold, perEdge = 32): number {
+  const { leafWidth: w, leafHeight: h } = frame;
+  const mirrorLeft = frame.spine === "left" ? frame.leafLeft - w : frame.leafLeft + w;
+  const landsOffscreen = mirrorLeft < 0 || mirrorLeft + w > frame.viewportWidth;
+  let worst = 0;
+  const visit = (p: Point) => {
+    const sample = sampleConeAt(cone, p);
+    const ground = projectTurnPoint(frame, sample.at, 0);
+    if (ground.x < 0 || ground.x > frame.viewportWidth || ground.y < 0 || ground.y > frame.viewportHeight) return;
+    const lifted = projectTurnPoint(frame, sample.at, sample.lift);
+    const vertical = Math.max(0, -lifted.y, lifted.y - frame.viewportHeight);
+    const horizontal = landsOffscreen ? 0 : Math.max(0, -lifted.x, lifted.x - frame.viewportWidth);
+    worst = Math.max(worst, vertical, horizontal);
+  };
+  for (let i = 0; i <= perEdge; i++) {
+    const t = i / perEdge;
+    visit({ x: w * t, y: 0 });
+    visit({ x: w * t, y: h });
+    visit({ x: 0, y: h * t });
+    visit({ x: w, y: h * t });
+  }
+  return worst;
+}
+
+/**
+ * The `rise` and `curl` that keep a whole turn in frame for this layout and
+ * grab — decision 4, including the curl riding on top of the rotation, which
+ * `maxTurnRise` alone leaves out.
+ *
+ * `riseShare` splits the frame's height budget: that fraction of the most a
+ * flat sheet may rise goes to the rotation, and the curl is then made as large
+ * as still fits, up to `options.curl`. Checked along the synthetic turn from
+ * rest to the landing; a drag that leaves that path moves the sheet within the
+ * same lens, and the in-frame test re-checks real drags.
+ *
+ * Cheap enough to run once per layout (a few ms), not per frame.
+ */
+export function fitTurnToFrame(
+  frame: TurnFrame,
+  anchor: FoldAnchor,
+  arcTarget: number = curlArcLength(frame.leafWidth, frame.leafHeight),
+  options: TurnOptions = DEFAULT_TURN_OPTIONS,
+  riseShare = 0.6,
+  samples = 24,
+): { rise: number; curl: number } {
+  const { leafWidth: w, leafHeight: h } = frame;
+  const rise = maxTurnRise(frame) * Math.min(1, Math.max(0, riseShare));
+  const fits = (curl: number) => {
+    const tuned = { ...options, rise, curl };
+    for (let i = 1; i <= samples; i++) {
+      const cone = computeTurnFold(anchor, syntheticHingePointer(anchor, w, h, i / samples), w, h, arcTarget, tuned);
+      if (cone && turnSheetOverflow(frame, cone) > 0.5) return false;
+    }
+    return true;
+  };
+  if (fits(options.curl)) return { rise, curl: options.curl };
+  let low = 0;
+  let high = options.curl;
+  for (let i = 0; i < 14; i++) {
+    const mid = (low + high) / 2;
+    if (fits(mid)) low = mid;
+    else high = mid;
+  }
+  return { rise, curl: low };
 }
 
 /**

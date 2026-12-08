@@ -28,7 +28,7 @@ export interface LayerFade {
 }
 
 interface Scene3DContextValue {
-  setLayer: (id: string, node: ReactNode | null) => void;
+  setLayer: (id: string, node: ReactNode | null, options?: Scene3DLayerOptions) => void;
   holdLayer: (id: string) => void;
   releaseLayer: (id: string) => void;
   setLayerFade: (id: string, fade: LayerFade | null) => void;
@@ -100,6 +100,10 @@ export function Scene3DProvider({ children }: { children: ReactNode }) {
   // a change to either would be a render nobody reads.
   const liveIds = useRef(new Set<string>());
   const heldIds = useRef(new Set<string>());
+  // Layers that redraw the shadow map only when they say something moved (see
+  // `Scene3DLayerOptions`). Read when `layers` changes, which is always when
+  // this does.
+  const manualShadowIds = useRef(new Set<string>());
 
   /**
    * Drop a layer *unless* someone still wants it — a live owner, or a hold.
@@ -127,7 +131,7 @@ export function Scene3DProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setLayer = useCallback(
-    (id: string, node: ReactNode | null) => {
+    (id: string, node: ReactNode | null, options?: Scene3DLayerOptions) => {
       if (node === null) {
         liveIds.current.delete(id);
         // ⚠️ A held layer keeps its **last** node and goes on rendering. That
@@ -141,6 +145,8 @@ export function Scene3DProvider({ children }: { children: ReactNode }) {
         return;
       }
       liveIds.current.add(id);
+      if (options?.manualShadows) manualShadowIds.current.add(id);
+      else manualShadowIds.current.delete(id);
       setLayers((prev) => (prev[id] === node ? prev : { ...prev, [id]: node }));
     },
     [scheduleDrop],
@@ -203,6 +209,10 @@ export function Scene3DProvider({ children }: { children: ReactNode }) {
 
   const layerIds = Object.keys(layers);
   const hasLayers = layerIds.length > 0;
+  // Only while *every* layer on the canvas manages its own shadow updates: the
+  // opening and the shelf move casters without saying so, and the Desk stays
+  // mounted (held) underneath the opening.
+  const manualShadows = hasLayers && layerIds.every((id) => manualShadowIds.current.has(id));
 
   // Reduced motion renders zero canvases, full stop — checked here once
   // rather than by every consumer (TASKS.md M23 §A, "everywhere"). Software
@@ -323,13 +333,17 @@ export function Scene3DProvider({ children }: { children: ReactNode }) {
           <Canvas
             onCreated={handleCreated}
             dpr={[1, 2]}
-            shadows
+            // M49 §C: "percentage" is three's `PCFShadowMap`. R3F's plain
+            // `shadows` asks for `PCFSoftShadowMap`, which three r185 has
+            // retired (it warns and falls back to PCF every time). The softness
+            // now comes from `SceneLights`' `shadow.radius` on the PCF kernel.
+            shadows="percentage"
             flat
             gl={{ toneMapping: NoToneMapping, antialias: true }}
             frameloop={hasLayers ? "always" : "never"}
             style={{ pointerEvents: "none" }}
           >
-            <SceneLights />
+            <SceneLights manualShadows={manualShadows} />
             {layerIds.map((id) => (
               <FadingLayer key={id} fade={layerFades[id] ?? null}>
                 {layers[id]}
@@ -454,18 +468,29 @@ function useScene3DContext(): Scene3DContextValue {
   return ctx;
 }
 
+export interface Scene3DLayerOptions {
+  /**
+   * M49 §C: this layer tells the renderer when its shadows change
+   * (`shadowFrustum.ts`'s `requestShadowUpdate`, from every `useFrame` that
+   * moves a caster), so the shadow map needn't be redrawn on frames where
+   * nothing moved. Honoured only while every mounted layer opts in.
+   */
+  manualShadows?: boolean;
+}
+
 /**
  * Registers `node` as `id`'s contribution to the shared canvas while the
  * calling component is mounted; automatically unregisters on unmount or when
  * `node` becomes `null`. `node` should be referentially stable (wrap it in
  * `useMemo`) — a new element every render re-registers every render.
  */
-export function useScene3DLayer(id: string, node: ReactNode | null): void {
+export function useScene3DLayer(id: string, node: ReactNode | null, options?: Scene3DLayerOptions): void {
   const { setLayer } = useScene3DContext();
+  const manualShadows = options?.manualShadows ?? false;
   useEffect(() => {
-    setLayer(id, node);
+    setLayer(id, node, { manualShadows });
     return () => setLayer(id, null);
-  }, [id, node, setLayer]);
+  }, [id, node, setLayer, manualShadows]);
 }
 
 /**

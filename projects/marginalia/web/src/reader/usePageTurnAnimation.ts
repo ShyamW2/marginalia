@@ -98,6 +98,15 @@ const MAX_GESTURE_MS = 60_000;
  *   same as the harness's `?settle=`.
  */
 export const HINGE_ARC_RADIUS_MODE: ArcRadiusMode = "anchor";
+/**
+ * M49 §A (operator, 2026-09-18, judged in `harness/pageCone.html?unroll=1`):
+ * past the binding the roll turns up into the spine instead of parking a
+ * roll's width short of it (`computeConeFold`'s `unroll`), so a straight drag
+ * follows the hand all the way over. It also lands the sheet flat at the
+ * mirror on its own, which is why a committed release no longer runs
+ * `settleArc` below.
+ */
+export const HINGE_UNROLL = true;
 const HINGE_ARC_CURVE = { start: 2.2, mid: 1.44, end: 0.4 };
 const HINGE_COMMIT_AT = 0.271;
 const HINGE_SETTLE_SCALE = 1.7;
@@ -1090,7 +1099,9 @@ export function usePageTurnAnimation({
                     // Only a landing relaxes the curl; a sheet falling back
                     // keeps its roll and simply un-peels — same rule as the
                     // harness's release, `settleArc`'s own docs.
-                    foldArcRef.current = hingeCommit ? settleArc(arcAtRelease, t) : arcAtRelease;
+                    // With `HINGE_UNROLL` the landing is flat without it.
+                    foldArcRef.current =
+                      hingeCommit && !HINGE_UNROLL ? settleArc(arcAtRelease, t) : arcAtRelease;
                   },
                 }),
                 SETTLE_ANIM_MS,

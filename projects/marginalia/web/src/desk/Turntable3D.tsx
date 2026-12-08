@@ -9,6 +9,7 @@ import {
   tonearmAngle,
   turntableLayout,
 } from "./turntableMath.js";
+import { requestShadowUpdate } from "../scene3d/shadowFrustum.js";
 import { useDeskThemeColors } from "./useDeskThemeColors.js";
 
 const PLATTER_THICKNESS = 5;
@@ -127,6 +128,10 @@ export function Turntable3D({ toolRef, engaged, dropActive }: Turntable3DProps) 
   const spinRef = useRef(0);
   const engagementRef = useRef(0);
   const playingSecondsRef = useRef(0);
+  // M49 §C: what the deck's shadow was last drawn for (see `DeskScene3D`'s
+  // `manualShadows`). The platter's spin isn't in it: a disc casts the same
+  // shadow at every angle.
+  const shadowSignatureRef = useRef("");
   const colors = useDeskThemeColors();
 
   const materials = useMemo(
@@ -174,7 +179,7 @@ export function Turntable3D({ toolRef, engaged, dropActive }: Turntable3DProps) 
     };
   }, [materials]);
 
-  useFrame((_state, delta) => {
+  useFrame((state, delta) => {
     const live = toolRef.current?.getBoundingClientRect();
     // ⚠️ The **last** rect, not only the live one. While the opening holds this
     // layer on the canvas (`Scene3D.tsx`'s `useScene3DHold`) the desk goes on
@@ -229,6 +234,12 @@ export function Turntable3D({ toolRef, engaged, dropActive }: Turntable3DProps) 
     lampRef.current.position.set(rect.width * 0.34, PLINTH_HEIGHT, rect.height * 0.3);
     materials.lamp.color.set(engaged ? colors.accent : colors.metal);
     materials.lamp.emissiveIntensity = engagementRef.current * 1.7;
+
+    const signature = `${rect.left},${rect.top},${rect.width},${rect.height},${armRef.current.rotation.y.toFixed(3)}`;
+    if (signature !== shadowSignatureRef.current) {
+      shadowSignatureRef.current = signature;
+      requestShadowUpdate(state.gl);
+    }
   });
 
   return (

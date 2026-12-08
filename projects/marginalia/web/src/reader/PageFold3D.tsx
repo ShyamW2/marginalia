@@ -17,6 +17,8 @@ import { buildFoldMesh, type FoldMesh } from "./foldMesh.js";
 import {
   backOfSheetPaper,
   computeConeFold,
+  computeGutterFold,
+  computeTurnFold,
   curlArcLength,
   leafSourceRect,
   samplePaperColor,
@@ -26,6 +28,8 @@ import {
   type LeafSource,
   type Point,
   type Rgb,
+  type GutterOptions,
+  type TurnOptions,
 } from "./pageFold.js";
 import { drawCostP90 } from "./drawCost.js";
 
@@ -72,9 +76,10 @@ import { drawCostP90 } from "./drawCost.js";
 const FOLD_LAYER_ID = "page-fold";
 
 /** Ceiling on one frame's mesh. The fan is a couple of hundred vertices by
- * construction (`foldMesh.ts`), so this is a guard against a future
- * tessellation quietly outgrowing its buffers, not a budget anyone is near. */
-const MAX_VERTICES = 1024;
+ * construction (`foldMesh.ts`) — up to ~1,500 while the gutter hinge's strips
+ * cut the roll — so this is a guard against a future tessellation quietly
+ * outgrowing its buffers, not a budget anyone is near. */
+const MAX_VERTICES = 4096;
 
 /** How high above the page the shadow is laid, in px. Enough to win the depth
  * test against the page plane, small enough that the perspective camera cannot
@@ -129,6 +134,20 @@ export interface PageFold3DProps {
    * something that moves during a gesture. Defaults to `"anchor"`, today's
    * shipped-shape behaviour. */
   arcRadiusMode?: ArcRadiusMode;
+  /** M49 §A: when set, the sheet is solved as a **turn** — a rotation about
+   * the spine carrying the curl (`computeTurnFold`) — instead of the M27
+   * hinge. Read once per frame. Absent (the reader today), nothing changes;
+   * the harness sets it while the turn is being judged (TASKS.md's design
+   * gate). */
+  getTurn?: () => TurnOptions | null;
+  /** When set (and no turn is), the M27 hinge plus the **gutter hinge** — the
+   * sheet's root bending up off the spine late in the turn
+   * (`computeGutterFold`). Harness-only, like `getTurn`. */
+  getGutter?: () => GutterOptions | null;
+  /** Past the binding the roll turns up into the spine instead of parking a
+   * roll's width short of it (`computeConeFold`'s `unroll`). Harness-only for
+   * now; absent is the M27 behaviour the reader ships. */
+  unrollPastBinding?: boolean;
   /** The back of the turning sheet, once its capture lands mid-fold. See
    * `PageCurl`'s own `getBack` for why this is a function. */
   getBack?: () => { image: HTMLCanvasElement; leafX: number } | null;
@@ -326,14 +345,30 @@ function FoldLayer({ image, anchor, leafWidth, leafHeight, leafX, stageWidth, la
     sheet.material.uniforms.backWash!.value = wash;
 
     const startedAt = performance.now();
-    const cone = computeConeFold(
-      anchor,
-      props.getPointer(),
-      leafWidth,
-      leafHeight,
-      props.getArc?.() ?? arc,
-      props.arcRadiusMode ?? "anchor",
-    );
+    const turn = props.getTurn?.() ?? null;
+    const gutter = turn ? null : (props.getGutter?.() ?? null);
+    const cone = turn
+      ? computeTurnFold(anchor, props.getPointer(), leafWidth, leafHeight, props.getArc?.() ?? arc, turn)
+      : gutter
+        ? computeGutterFold(
+            anchor,
+            props.getPointer(),
+            leafWidth,
+            leafHeight,
+            props.getArc?.() ?? arc,
+            props.arcRadiusMode ?? "anchor",
+            gutter,
+            props.unrollPastBinding ?? false,
+          )
+        : computeConeFold(
+          anchor,
+          props.getPointer(),
+          leafWidth,
+          leafHeight,
+          props.getArc?.() ?? arc,
+          props.arcRadiusMode ?? "anchor",
+          props.unrollPastBinding ?? false,
+        );
     const mesh = cone ? buildFoldMesh(cone, leafWidth, leafHeight) : null;
     if (!mesh || mesh.vertexCount > MAX_VERTICES) {
       group.visible = false;

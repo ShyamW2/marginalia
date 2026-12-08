@@ -194,3 +194,40 @@ export function stackElevation(
   const rank = sorted.indexOf(zOrder);
   return rank < 0 ? 0 : Math.min(rank, maxRank) * step;
 }
+
+/**
+ * How far below the desk's surface the floor lies, in world px (M49 §C). A
+ * real desk stands about half its own width off the floor; this is far less,
+ * because the floor is only ever seen through the page's margins around the
+ * desk, and a deep floor pushes the desk's shadow on it — and the parallax
+ * as the page scrolls — past what reads as one room.
+ */
+export const FLOOR_DEPTH = 220;
+
+/**
+ * The scale that makes a plane `depth` px below the desk fill the same view as
+ * the desk plane does 1:1 (M49 §C).
+ *
+ * ⚠️ Settled decision 14b's 1:1 mapping holds for the plane `y = 0` only. A
+ * point at depth `D` is `d + D` from the eye, so the same field of view spans
+ * `(d + D) / d` times as much of it. The floor is never a hit target, so it
+ * needs no DOM counterpart — only enough size to reach the viewport's edges.
+ */
+export function depthPlaneScale(depth: number, distance: number): number {
+  const d = Math.max(1, distance);
+  return (d + Math.max(0, depth)) / d;
+}
+
+/** The rect, in world px and centred under the camera, that a plane `depth`
+ * below the desk needs to cover the whole view of a `width`×`height`
+ * viewport. `margin` is a fraction added on every side, for the antialiased
+ * edge and a scroll that runs a frame ahead of the canvas. */
+export function depthPlaneRect(
+  width: number,
+  height: number,
+  depth: number,
+  margin = 0.02,
+): { centerX: number; centerZ: number; width: number; height: number } {
+  const scale = depthPlaneScale(depth, deskPerspectiveDistance(height)) * (1 + margin * 2);
+  return { centerX: width / 2, centerZ: height / 2, width: width * scale, height: height * scale };
+}

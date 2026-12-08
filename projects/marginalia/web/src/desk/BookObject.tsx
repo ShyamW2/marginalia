@@ -18,6 +18,7 @@ import {
   BOOK_HOVER_LIFT,
   bookThickness,
 } from "./deskDepthMath.js";
+import { clampToBounds, type DragBounds } from "./deskBounds.js";
 import styles from "./BookObject.module.css";
 
 // Total accumulated |wheel delta| needed to "wind the crown" all the way in.
@@ -62,6 +63,13 @@ interface BookObjectProps {
   /** Offer the released book to the desk's drop targets. `true` means one took
    * it, and this book is *not* placed here: it is on its way somewhere. */
   onDrop?: (coverRect: DOMRect) => boolean;
+  /** M49 §B: where this book's `x`/`y` may go, from `deskBounds.ts` — the
+   * rim's inner edge, judged by the rotated cover. `null` until the desk has
+   * been measured. */
+  bounds: DragBounds | null;
+  /** Tells the desk a drag has started or ended, so it doesn't re-clamp this
+   * book's motion values out from under the pointer. */
+  onDragActive?: (resourceId: string, active: boolean) => void;
 }
 
 /**
@@ -87,6 +95,8 @@ export function BookObject({
   show3D,
   onDragOver,
   onDrop,
+  bounds,
+  onDragActive,
 }: BookObjectProps) {
   const navigate = useNavigate();
   const [zOrder, setZOrder] = useState(position.zOrder);
@@ -215,18 +225,31 @@ export function BookObject({
 
   function handleDragStart() {
     dragDistance.current = 0;
+    onDragActive?.(resource.id, true);
     setIsDragging(true);
     setZOrder(onBringToFront(resource.id));
   }
 
   function handleDrag(_event: unknown, info: PanInfo) {
     dragDistance.current += Math.abs(info.delta.x) + Math.abs(info.delta.y);
+    // M49 §B: `dragConstraints` below already holds the book inside the rim;
+    // this is the guarantee that doesn't depend on how motion measures a
+    // rotated, scaled element. It runs synchronously after motion writes the
+    // value and before anything draws, so the 3D book — which reads these
+    // same values — never sees a frame past the rim.
+    if (bounds) {
+      const nextX = clampToBounds(x.get(), bounds.left, bounds.right);
+      const nextY = clampToBounds(y.get(), bounds.top, bounds.bottom);
+      if (nextX !== x.get()) x.set(nextX);
+      if (nextY !== y.get()) y.set(nextY);
+    }
     // The *cover's* rect, not the whole draggable element's: the cover is the
     // book, and the element around it carries the hover info strip.
     if (coverRef.current) onDragOver?.(coverRef.current.getBoundingClientRect());
   }
 
   function handleDragEnd() {
+    onDragActive?.(resource.id, false);
     setIsDragging(false);
     onDragOver?.(null);
     if (dragDistance.current < DRAG_CLICK_THRESHOLD) {
@@ -241,9 +264,11 @@ export function BookObject({
       openListen();
       return;
     }
+    // Clamped once more at the point of saving: nothing out of bounds is ever
+    // written, whatever the gesture did.
     onPositionChange(resource.id, {
-      x: x.get(),
-      y: y.get(),
+      x: bounds ? clampToBounds(x.get(), bounds.left, bounds.right) : x.get(),
+      y: bounds ? clampToBounds(y.get(), bounds.top, bounds.bottom) : y.get(),
       rotation: position.rotation,
       zOrder,
     });
@@ -288,7 +313,10 @@ export function BookObject({
       // resumes dragging out from under a card the reader is about to tap.
       drag={!reducedMotion && !touch.settled}
       dragMomentum={false}
-      dragElastic={0.12}
+      // M49 §B: a hard edge. The 3D book follows these same motion values, so
+      // any elastic overshoot would push it through the rim.
+      dragElastic={0}
+      dragConstraints={bounds ?? undefined}
       // M20.7 verify (found live): a real drag followed by an immediate,
       // stationary click left `dragDistance.current` at the previous drag's
       // large value — `onTap` fires on pointerdown/pointerup without ever
@@ -371,7 +399,7 @@ export function BookObject({
               up the shadow of) the tilted 3D one — hidden rather than
               unmounted, so the element stays the same size for `layoutId`'s
               doorway transition and stays in the accessibility tree. */}
-          <div className={show3D ? styles.coverArtHidden : undefined}>
+          <div className={show3D ? `${styles.coverArt} ${styles.coverArtHidden}` : styles.coverArt}>
             <BookCover resourceId={resource.id} title={resource.title} />
           </div>
           {resource.threadCount > 0 && (

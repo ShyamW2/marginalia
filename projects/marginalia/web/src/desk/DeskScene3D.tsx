@@ -1,17 +1,30 @@
 import { useEffect, useMemo, useRef, type MutableRefObject, type RefObject } from "react";
-import { useFrame } from "@react-three/fiber";
-import { MathUtils, MeshStandardMaterial, Vector3, type Group, type Mesh } from "three";
+import { useFrame, useThree } from "@react-three/fiber";
+import { MathUtils, MeshBasicMaterial, MeshStandardMaterial, Vector3, type Group, type Mesh } from "three";
 import type { MotionValue } from "motion/react";
 import { Book3D } from "../scene3d/Book3D.js";
 import { CameraRig } from "../scene3d/CameraRig.js";
 import { useDepartedBook } from "../scene3d/departedBook.js";
+import { floorShadowOffset } from "../scene3d/sceneLightMath.js";
+import { requestShadowUpdate, setShadowFocus } from "../scene3d/shadowFrustum.js";
 import {
   BOOK_BASE_ELEVATION,
+  BOOK_DRAG_LIFT,
   DESK_CAMERA_UP,
+  FLOOR_DEPTH,
   bookThickness,
   deskViewFrame,
+  depthPlaneRect,
   stackElevation,
 } from "./deskDepthMath.js";
+import { FLOOR_TILE_HEIGHT, FLOOR_TILE_WIDTH, makeFloorTexture, makeVignetteTexture } from "./floorTexture.js";
+import {
+  SOFT_SHADOW_GEOMETRY,
+  applySoftShadowShape,
+  makeSoftShadowMaterial,
+  syncSoftShadowOpacity,
+} from "./softShadow.js";
+import { DESK_RIM_HEIGHT, DESK_RIM_WIDTH } from "./deskBounds.js";
 import { GRAIN_TILE_HEIGHT, GRAIN_TILE_WIDTH, makeWoodTexture } from "./woodTexture.js";
 import { Turntable3D, type Turntable3DProps } from "./Turntable3D.js";
 import { useDeskThemeColors } from "./useDeskThemeColors.js";
@@ -29,6 +42,23 @@ const STACK_STEP = 0.5;
 const LIFT_LAMBDA = 13;
 
 const UP = new Vector3(0, 1, 0);
+
+/** A book's contact shadow (M49 §C): how dark at rest, how far it fades by the
+ * time the book is lifted for a drag, and how soft it gets on the way. */
+const CONTACT_OPACITY = 0.42;
+const CONTACT_OPACITY_LIFTED = 0.14;
+const CONTACT_BLUR = 3.5;
+const CONTACT_BLUR_LIFTED = 16;
+/** Pulled in from the footprint, so at rest only the blur shows past the
+ * book's edge — a dark seam where it meets the desk, not a halo. */
+const CONTACT_INSET = 1.5;
+/** Lift below this is treated as resting, so the damped lift can settle and
+ * stop asking for shadow redraws. */
+const LIFT_EPSILON = 0.01;
+
+/** The desk's shadow on the floor: its blur, and how dark it is. */
+const DESK_FLOOR_SHADOW_BLUR = 34;
+const DESK_FLOOR_SHADOW_OPACITY = 0.5;
 
 export interface DeskBookPlacement {
   resourceId: string;
@@ -94,6 +124,7 @@ export function DeskScene3D({
   return (
     <>
       <DeskCameraRig />
+      <DeskRoom deskRef={deskRef} originRef={originRef} />
       <DeskSurface deskRef={deskRef} originRef={originRef} />
       {turntable && <Turntable3D {...turntable} />}
       {books
@@ -131,6 +162,128 @@ function DeskCameraRig() {
 }
 
 /**
+ * M49 §C: the room the desk stands in — a floor `FLOOR_DEPTH` px below the
+ * desk, the desk's own soft shadow on it, and a falloff toward the edges of
+ * the view. Before this, the page's plain background showed around the desk
+ * and the canvas drew nothing there.
+ *
+ * ⚠️ The floor is further from the camera than the desk, so settled decision
+ * 14b's 1:1 mapping doesn't hold for it: it is sized with `depthPlaneRect`
+ * to reach the viewport's edges, and centred under the camera rather than
+ * under the desk. It is never a hit target.
+ *
+ * The floor's boards scroll with the desk (the whole room moves under a fixed
+ * eye, `DeskCameraRig`); the falloff doesn't, because it belongs to the view.
+ *
+ * The desk's shadow on the floor is a soft rectangle, not a shadow-map
+ * shadow: a desk-sized caster would need the key light's frustum to cover the
+ * floor as well as the desk, which spends the map's resolution on a shadow
+ * whose whole job is to be soft. It is thrown along the key light's own
+ * direction (`floorShadowOffset`), so it agrees with every book's cast shadow.
+ */
+function DeskRoom({ deskRef, originRef }: { deskRef: RefObject<HTMLElement>; originRef: MutableRefObject<Origin> }) {
+  const floorRef = useRef<Mesh>(null!);
+  const vignetteRef = useRef<Mesh>(null!);
+  const shadowRef = useRef<Mesh>(null!);
+  const colors = useDeskThemeColors();
+
+  const floorMaterial = useMemo(() => new MeshStandardMaterial({ roughness: 0.7, metalness: 0 }), []);
+  const vignetteMaterial = useMemo(
+    () => new MeshBasicMaterial({ color: 0x000000, transparent: true, depthWrite: false }),
+    [],
+  );
+  const shadowMaterial = useMemo(() => makeSoftShadowMaterial(DESK_FLOOR_SHADOW_OPACITY), []);
+
+  useEffect(() => {
+    const texture = makeFloorTexture({ floor: colors.floor, grain: colors.floorGrain, seam: colors.floorSeam });
+    if (texture) {
+      floorMaterial.color.set("#ffffff");
+      floorMaterial.map = texture;
+    } else {
+      floorMaterial.color.set(colors.floor);
+      floorMaterial.map = null;
+    }
+    floorMaterial.needsUpdate = true;
+    return () => texture?.dispose();
+  }, [colors, floorMaterial]);
+
+  useEffect(() => {
+    const texture = makeVignetteTexture();
+    // The mask is black-on-clear; used as the colour map of a black material
+    // its alpha is what shows.
+    vignetteMaterial.map = texture;
+    vignetteMaterial.needsUpdate = true;
+    return () => texture?.dispose();
+  }, [vignetteMaterial]);
+
+  useEffect(() => {
+    shadowRef.current.onBeforeRender = () => syncSoftShadowOpacity(shadowMaterial);
+    return () => {
+      floorMaterial.dispose();
+      vignetteMaterial.dispose();
+      shadowMaterial.dispose();
+    };
+  }, [floorMaterial, vignetteMaterial, shadowMaterial]);
+
+  useFrame((state) => {
+    const { width, height } = state.size;
+    const plane = depthPlaneRect(width, height, FLOOR_DEPTH);
+
+    floorRef.current.scale.set(plane.width, plane.height, 1);
+    floorRef.current.position.set(plane.centerX, -FLOOR_DEPTH, plane.centerZ);
+    vignetteRef.current.scale.set(plane.width, plane.height, 1);
+    vignetteRef.current.position.set(plane.centerX, -FLOOR_DEPTH + 0.5, plane.centerZ);
+
+    const map = floorMaterial.map;
+    if (map) {
+      map.repeat.set(plane.width / FLOOR_TILE_WIDTH, plane.height / FLOOR_TILE_HEIGHT);
+      // Anchored to the desk rather than to the plane, so the boards move
+      // with the desk as the page scrolls. The plane's UV v runs up the
+      // screen (the plane is laid flat facing the camera), hence the sign.
+      map.offset.set(
+        (plane.centerX - plane.width / 2 - originRef.current.x) / FLOOR_TILE_WIDTH,
+        (originRef.current.z - (plane.centerZ + plane.height / 2)) / FLOOR_TILE_HEIGHT,
+      );
+    }
+
+    const rect = deskRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) {
+      shadowRef.current.visible = false;
+      return;
+    }
+    shadowRef.current.visible = true;
+    const offset = floorShadowOffset(width, height, FLOOR_DEPTH);
+    applySoftShadowShape(shadowRef.current, shadowMaterial, {
+      width: rect.width,
+      height: rect.height,
+      blur: DESK_FLOOR_SHADOW_BLUR,
+      radius: 12,
+    });
+    shadowRef.current.position.set(
+      originRef.current.x + rect.width / 2 + offset.x,
+      -FLOOR_DEPTH + 0.25,
+      originRef.current.z + rect.height / 2 + offset.z,
+    );
+  });
+
+  return (
+    <>
+      <mesh ref={floorRef} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[1, 1]} />
+        <primitive object={floorMaterial} attach="material" />
+      </mesh>
+      <mesh ref={shadowRef} rotation={[-Math.PI / 2, 0, 0]} geometry={SOFT_SHADOW_GEOMETRY} renderOrder={1}>
+        <primitive object={shadowMaterial} attach="material" />
+      </mesh>
+      <mesh ref={vignetteRef} rotation={[-Math.PI / 2, 0, 0]} renderOrder={2}>
+        <planeGeometry args={[1, 1]} />
+        <primitive object={vignetteMaterial} attach="material" />
+      </mesh>
+    </>
+  );
+}
+
+/**
  * The desk's own surface and its raised edge — TASKS.md M23 §B's "a desk that
  * looks like a desk". Sized and positioned from the same container rect every
  * frame as the books above it, so it always exactly covers the desk's real
@@ -144,6 +297,7 @@ function DeskCameraRig() {
  */
 function DeskSurface({ deskRef, originRef }: { deskRef: RefObject<HTMLElement>; originRef: MutableRefObject<Origin> }) {
   const planeRef = useRef<Mesh>(null!);
+  const shadowSignatureRef = useRef("");
   const edgeRefs = useRef<(Mesh | null)[]>([null, null, null, null]);
   const colors = useDeskThemeColors();
 
@@ -170,14 +324,27 @@ function DeskSurface({ deskRef, originRef }: { deskRef: RefObject<HTMLElement>; 
     return () => {
       surfaceMaterial.dispose();
       edgeMaterial.dispose();
+      setShadowFocus(null);
     };
   }, [surfaceMaterial, edgeMaterial]);
 
-  useFrame(() => {
+  useFrame((state) => {
     const rect = deskRef.current?.getBoundingClientRect();
     if (!rect || rect.width === 0 || rect.height === 0) return;
     const width = rect.width;
     const height = rect.height;
+
+    // M49 §C: the key light's shadows are only wanted on the desk. Its
+    // left/right edges, and the whole height of the view: the vertical extent
+    // changes as the page scrolls, and a frustum that resized with every
+    // scroll step would make shadow edges crawl.
+    setShadowFocus({ left: rect.left, right: rect.right, top: 0, bottom: state.size.height });
+    // The rim is a caster, and it moves whenever the desk does.
+    const signature = `${rect.left},${rect.top},${width},${height}`;
+    if (signature !== shadowSignatureRef.current) {
+      shadowSignatureRef.current = signature;
+      requestShadowUpdate(state.gl);
+    }
     const centerX = originRef.current.x + width / 2;
     const centerZ = originRef.current.z + height / 2;
 
@@ -197,17 +364,20 @@ function DeskSurface({ deskRef, originRef }: { deskRef: RefObject<HTMLElement>; 
     // camera these are the desk's own depth cue: the near rails show their
     // inner faces, the far ones their outer, and the frame leans outward from
     // the centre exactly as a real tray would.
-    const rim = 10;
-    const rimHeight = 7;
+    // M49 §B: inside the desk's rect, so the rect is the whole piece of
+    // furniture and the rim's inner edge is exactly where `deskBounds.ts`
+    // stops a book. Top and bottom run the full width; the sides fit between.
+    const rim = DESK_RIM_WIDTH;
+    const rimHeight = DESK_RIM_HEIGHT;
     const [top, bottom, left, right] = edgeRefs.current;
-    top?.scale.set(width + rim * 2, rimHeight, rim);
-    top?.position.set(centerX, rimHeight / 2, originRef.current.z - rim / 2);
-    bottom?.scale.set(width + rim * 2, rimHeight, rim);
-    bottom?.position.set(centerX, rimHeight / 2, originRef.current.z + height + rim / 2);
-    left?.scale.set(rim, rimHeight, height);
-    left?.position.set(originRef.current.x - rim / 2, rimHeight / 2, centerZ);
-    right?.scale.set(rim, rimHeight, height);
-    right?.position.set(originRef.current.x + width + rim / 2, rimHeight / 2, centerZ);
+    top?.scale.set(width, rimHeight, rim);
+    top?.position.set(centerX, rimHeight / 2, originRef.current.z + rim / 2);
+    bottom?.scale.set(width, rimHeight, rim);
+    bottom?.position.set(centerX, rimHeight / 2, originRef.current.z + height - rim / 2);
+    left?.scale.set(rim, rimHeight, height - rim * 2);
+    left?.position.set(originRef.current.x + rim / 2, rimHeight / 2, centerZ);
+    right?.scale.set(rim, rimHeight, height - rim * 2);
+    right?.position.set(originRef.current.x + width - rim / 2, rimHeight / 2, centerZ);
   });
 
   return (
@@ -254,17 +424,33 @@ function DeskBook3D({
   elevation: number;
 }) {
   const groupRef = useRef<Group>(null!);
+  const contactRef = useRef<Mesh>(null!);
   const liftRef = useRef(0);
+  const shadowSignatureRef = useRef("");
+  const contactLiftRef = useRef<number | null>(null);
   const thickness = useMemo(() => bookThickness(book.resourceId), [book.resourceId]);
+  const contactMaterial = useMemo(() => makeSoftShadowMaterial(CONTACT_OPACITY), []);
+  const gl = useThree((state) => state.gl);
 
-  useFrame((_state, delta) => {
+  useEffect(() => {
+    contactRef.current.onBeforeRender = () => syncSoftShadowOpacity(contactMaterial);
+    return () => {
+      contactMaterial.dispose();
+      // Its shadow goes with it.
+      requestShadowUpdate(gl);
+    };
+  }, [contactMaterial, gl]);
+
+  useFrame((state, delta) => {
     const group = groupRef.current;
     const worldX = originRef.current.x + book.x.get() + BOOK_WIDTH / 2;
     const worldZ = originRef.current.z + book.y.get() + BOOK_HEIGHT / 2;
 
     // Clamped: a backgrounded tab resumes with a delta of whole seconds, and
     // an unclamped damp over that snaps rather than settles.
-    liftRef.current = MathUtils.damp(liftRef.current, book.lift.get(), LIFT_LAMBDA, Math.min(delta, 0.05));
+    const targetLift = book.lift.get();
+    liftRef.current = MathUtils.damp(liftRef.current, targetLift, LIFT_LAMBDA, Math.min(delta, 0.05));
+    if (Math.abs(liftRef.current - targetLift) < LIFT_EPSILON) liftRef.current = targetLift;
 
     group.position.set(worldX, elevation + liftRef.current, worldZ);
     group.quaternion.identity();
@@ -276,25 +462,59 @@ function DeskBook3D({
     // sit at mirrored angles, worst at the corners where the rect is widest.
     group.rotateX(-Math.PI / 2);
     group.rotateOnWorldAxis(UP, MathUtils.degToRad(-book.rotationDeg));
+
+    // M49 §C: the shadow map is only redrawn when something moved.
+    const signature = `${worldX},${worldZ},${elevation + liftRef.current},${book.rotationDeg}`;
+    if (signature !== shadowSignatureRef.current) {
+      shadowSignatureRef.current = signature;
+      requestShadowUpdate(state.gl);
+    }
+
+    // The contact shadow: what makes a book look like it rests on the desk
+    // (the cast shadow only gives the light a direction). It softens, fades
+    // and slides away along the light as the book lifts, the way the cast
+    // shadow does.
+    const contact = contactRef.current;
+    const liftAmount = Math.min(1, liftRef.current / BOOK_DRAG_LIFT);
+    const drift = floorShadowOffset(state.size.width, state.size.height, liftRef.current);
+    contact.position.set(worldX + drift.x, 0.1, worldZ + drift.z);
+    contact.rotation.set(-Math.PI / 2, 0, MathUtils.degToRad(-book.rotationDeg));
+    if (contactLiftRef.current !== liftRef.current) {
+      contactLiftRef.current = liftRef.current;
+      applySoftShadowShape(contact, contactMaterial, {
+        width: BOOK_WIDTH - CONTACT_INSET * 2,
+        height: BOOK_HEIGHT - CONTACT_INSET * 2,
+        blur: MathUtils.lerp(CONTACT_BLUR, CONTACT_BLUR_LIFTED, liftAmount),
+        radius: 4,
+      });
+      // Written only when the lift changes, so a layer fade (which writes
+      // opacity every frame of its own) isn't fought on every frame.
+      contactMaterial.opacity = MathUtils.lerp(CONTACT_OPACITY, CONTACT_OPACITY_LIFTED, liftAmount);
+    }
   });
 
   return (
-    <group ref={groupRef}>
-      {/* Local-space offset, so it yaws with the book: back half a cover width
-          to centre the spine-at-x=0 asset on the group, and up half a
-          thickness so the book's underside — not its middle — rests at y = 0.
-          Book3D is centred on its own z (see its docstring); skipping this
-          buries half the book under the desk, which is what read as "the
-          books are cut off" in the faked-tilt version. */}
-      <group position={[-BOOK_WIDTH / 2, 0, thickness / 2]}>
-        <Book3D
-          resourceId={book.resourceId}
-          title={book.title}
-          width={BOOK_WIDTH}
-          height={BOOK_HEIGHT}
-          thickness={thickness}
-        />
+    <>
+      <mesh ref={contactRef} geometry={SOFT_SHADOW_GEOMETRY}>
+        <primitive object={contactMaterial} attach="material" />
+      </mesh>
+      <group ref={groupRef}>
+        {/* Local-space offset, so it yaws with the book: back half a cover width
+            to centre the spine-at-x=0 asset on the group, and up half a
+            thickness so the book's underside — not its middle — rests at y = 0.
+            Book3D is centred on its own z (see its docstring); skipping this
+            buries half the book under the desk, which is what read as "the
+            books are cut off" in the faked-tilt version. */}
+        <group position={[-BOOK_WIDTH / 2, 0, thickness / 2]}>
+          <Book3D
+            resourceId={book.resourceId}
+            title={book.title}
+            width={BOOK_WIDTH}
+            height={BOOK_HEIGHT}
+            thickness={thickness}
+          />
+        </group>
       </group>
-    </group>
+    </>
   );
 }

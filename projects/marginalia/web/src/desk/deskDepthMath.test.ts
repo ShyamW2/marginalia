@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  FLOOR_DEPTH,
   bookThickness,
   deskCameraFrame,
+  depthPlaneRect,
+  depthPlaneScale,
   deskPerspectiveDistance,
   perspectiveSplay,
   stackElevation,
@@ -194,5 +197,47 @@ describe("stackElevation", () => {
     const many = Array.from({ length: 60 }, (_, i) => i);
     expect(stackElevation(59, many, 0.5)).toBeCloseTo(8 * 0.5);
     expect(stackElevation(59, many, 0.5)).toBe(stackElevation(20, many, 0.5));
+  });
+});
+
+describe("depthPlaneScale / depthPlaneRect", () => {
+  it("is 1 at the desk plane and grows with depth", () => {
+    expect(depthPlaneScale(0, 800)).toBe(1);
+    expect(depthPlaneScale(200, 800)).toBeCloseTo(1.25, 9);
+  });
+
+  it("covers the whole viewport at the floor's depth, corners included", () => {
+    for (const [width, height] of [
+      [1440, 900],
+      [900, 900],
+      [2560, 1440],
+    ] as const) {
+      const distance = deskPerspectiveDistance(height);
+      const rect = depthPlaneRect(width, height, FLOOR_DEPTH, 0);
+      // The floor's corners, at the floor's height, project exactly onto the
+      // viewport's corners: the plane is exactly big enough, no more.
+      const corner = projectToScreen(
+        [rect.centerX - rect.width / 2, -FLOOR_DEPTH, rect.centerZ - rect.height / 2],
+        width,
+        height,
+        distance,
+      );
+      expect(corner.x).toBeCloseTo(0, 6);
+      expect(corner.y).toBeCloseTo(0, 6);
+      const far = projectToScreen(
+        [rect.centerX + rect.width / 2, -FLOOR_DEPTH, rect.centerZ + rect.height / 2],
+        width,
+        height,
+        distance,
+      );
+      expect(far.x).toBeCloseTo(width, 6);
+      expect(far.y).toBeCloseTo(height, 6);
+    }
+  });
+
+  it("adds its margin on every side", () => {
+    const bare = depthPlaneRect(1440, 900, FLOOR_DEPTH, 0);
+    const padded = depthPlaneRect(1440, 900, FLOOR_DEPTH, 0.02);
+    expect(padded.width).toBeCloseTo(bare.width * 1.04, 9);
   });
 });

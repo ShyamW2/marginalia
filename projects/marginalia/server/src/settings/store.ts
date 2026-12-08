@@ -19,6 +19,9 @@ const DEFAULTS = {
   vault_path: "",
   cursor_style: "custom" as CursorStyleChoice,
   cursor_trail_enabled: "true",
+  // M49 §B: 0 = never resized, same "0 = no override" convention as
+  // reader_pane_width below.
+  desk_height: "0",
   // SPEC-GAP: TASKS.md doesn't say what the default should be — "single"
   // (today's behavior, unchanged until a reader opts in) is the boring
   // choice.
@@ -86,6 +89,7 @@ const KEY_TO_FIELD: Record<SettingsKey, keyof Settings> = {
   vault_path: "vaultPath",
   cursor_style: "cursorStyle",
   cursor_trail_enabled: "cursorTrailEnabled",
+  desk_height: "deskHeight",
   spread_mode: "spreadMode",
   page_transition: "pageTransition",
   reader_margin: "readerMargin",
@@ -126,6 +130,7 @@ export function getRawSettings(db: Database.Database): {
   vaultPath: string;
   cursorStyle: CursorStyleChoice;
   cursorTrailEnabled: boolean;
+  deskHeight: number;
   spreadMode: SpreadMode;
   pageTransition: PageTransition;
   readerMargin: ReaderMargin;
@@ -152,6 +157,7 @@ export function getRawSettings(db: Database.Database): {
     vaultPath: raw.vault_path,
     cursorStyle: raw.cursor_style as CursorStyleChoice,
     cursorTrailEnabled: raw.cursor_trail_enabled === "true",
+    deskHeight: Number.parseInt(raw.desk_height, 10) || 0,
     spreadMode: raw.spread_mode as SpreadMode,
     pageTransition: raw.page_transition as PageTransition,
     readerMargin: raw.reader_margin as ReaderMargin,

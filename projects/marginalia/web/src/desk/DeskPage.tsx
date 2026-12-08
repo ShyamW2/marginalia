@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, useReducedMotion } from "motion/react";
 import type { CursorStyleChoice, Settings } from "@marginalia/shared";
 import { Toast } from "../app/Toast.js";
+import { pushAppearanceSetting } from "../app/appearanceSync.js";
 import { ChromeSlotPortal } from "../app/chromeSlot.js";
 import { LibraryGrid } from "../library/LibraryGrid.js";
 import { useLibrary } from "../library/useLibrary.js";
@@ -69,6 +70,8 @@ export function DeskPage({ overlayOpen = false }: DeskPageProps) {
   const [mode, setMode] = useState<ViewMode>(loadDeskViewMode);
   const [cursorStyle, setCursorStyle] = useState<CursorStyleChoice>("custom");
   const [cursorTrailEnabled, setCursorTrailEnabled] = useState(true);
+  // M49 §B: 0 until the reader drags the desk's bottom edge.
+  const [deskHeight, setDeskHeight] = useState(0);
   const reducedMotion = Boolean(useReducedMotion());
 
   // M22 "the desk tool": session-only, deliberately not persisted — a
@@ -102,6 +105,7 @@ export function DeskPage({ overlayOpen = false }: DeskPageProps) {
         if (!settings) return;
         setCursorStyle(settings.cursorStyle);
         setCursorTrailEnabled(settings.cursorTrailEnabled);
+        setDeskHeight(settings.deskHeight ?? 0);
         // M44 (DESKTOP.md §3.4): reconcile the view mode against the sidecar
         // store the same way useTheme/useAccent/usePaperTint do — this only
         // visibly changes anything when localStorage (read synchronously
@@ -240,6 +244,11 @@ export function DeskPage({ overlayOpen = false }: DeskPageProps) {
             onToast={setToast}
             listeningEngaged={listeningEngaged}
             onToggleListening={() => setListeningEngaged((prev) => !prev)}
+            savedDeskHeight={deskHeight}
+            onDeskHeightChange={(height) => {
+              setDeskHeight(height);
+              pushAppearanceSetting({ deskHeight: height });
+            }}
           />
         ) : (
           <LibraryGrid

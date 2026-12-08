@@ -10,14 +10,18 @@ import { useDeskParallax } from "./useDeskParallax.js";
 import { defaultShelfState } from "./shelfDefaults.js";
 import { DeskScene3D, type DeskBookPlacement } from "./DeskScene3D.js";
 import { isOverPlatter } from "./turntableMath.js";
+import {
+  clampToDesk,
+  deskDragBounds,
+  deskRequestedHeight,
+  legacyDeskHeight,
+  lowestBookBottom,
+  type DeskSize,
+} from "./deskBounds.js";
+import { DeskResizeHandle } from "./DeskResizeHandle.js";
 import styles from "./DeskCanvas.module.css";
 
-// BookCover.module.css fixes the cover at 168px wide, 2:3 — a book's own
-// footprint, independent of where it's dragged.
-const BOOK_CARD_HEIGHT = 168 * 1.5;
-// Room below the lowest book for its hover info strip plus a margin that
-// echoes shelfDefaults.ts's own 32px edge padding.
-const CONTENT_BOTTOM_PADDING = 160;
+const DESK_LAYER_OPTIONS = { manualShadows: true } as const;
 
 interface DeskCanvasProps {
   resources: ResourceSummary[];
@@ -32,6 +36,10 @@ interface DeskCanvasProps {
    * listening instead of reading. */
   listeningEngaged: boolean;
   onToggleListening: () => void;
+  /** M49 §B: the height the reader gave the desk with its bottom-edge
+   * handle, or 0 if they never have. */
+  savedDeskHeight: number;
+  onDeskHeightChange: (height: number) => void;
 }
 
 /**
@@ -52,6 +60,8 @@ export function DeskCanvas({
   onToast,
   listeningEngaged,
   onToggleListening,
+  savedDeskHeight,
+  onDeskHeightChange,
 }: DeskCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const tiltLayerRef = useRef<HTMLDivElement>(null);
@@ -82,19 +92,62 @@ export function DeskCanvas({
     new Map<string, { x: MotionValue<number>; y: MotionValue<number>; lift: MotionValue<number> }>(),
   ).current;
 
+  // M49 §B: the desk's own measured size, which is what the rim bounds are
+  // measured against — the laid-out element, not the requested height, since
+  // CSS adds the viewport minimum on top of that.
+  const [deskSize, setDeskSize] = useState<DeskSize | null>(null);
+  useEffect(() => {
+    const el = tiltLayerRef.current;
+    if (!el) return;
+    const measure = () =>
+      setDeskSize((prev) =>
+        prev && prev.width === el.clientWidth && prev.height === el.clientHeight
+          ? prev
+          : { width: el.clientWidth, height: el.clientHeight },
+      );
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Books that have a stored position — from the server, or from a drag this
+  // session (the resource list isn't refetched after a drag, so its `shelf`
+  // alone would go on calling a just-placed book unplaced).
+  const [placedThisSession, setPlacedThisSession] = useState<ReadonlySet<string>>(() => new Set());
+
+  // The height the handle is being dragged to, ahead of the saved setting
+  // catching up with it.
+  const [liveDeskHeight, setLiveDeskHeight] = useState<number | null>(null);
+  // Taken once, when the library first arrives — see `legacyDeskHeight`.
+  const [legacyHeight, setLegacyHeight] = useState<number | null>(null);
+  useEffect(() => {
+    if (legacyHeight !== null || resources.length === 0) return;
+    setLegacyHeight(legacyDeskHeight(resources.flatMap((r) => (r.shelf ? [r.shelf.y] : []))));
+  }, [resources, legacyHeight]);
+  const deskHeight = liveDeskHeight ?? (savedDeskHeight > 0 ? savedDeskHeight : (legacyHeight ?? 0));
+
   // Books are absolutely positioned, so they never contribute to the
-  // surface's natural height — without this, arranging enough books to
-  // fill more than a viewport's worth of rows would silently clip under
-  // the surface's `overflow: hidden` instead of growing so the page can
-  // scroll to them (TASKS.md M20.7 "size it to the viewport with room to
-  // scroll"). Fed to DeskCanvas.module.css as `--desk-content-height`.
+  // surface's natural height — without this, a default layout with more rows
+  // than a viewport would silently clip under the surface's
+  // `overflow: hidden` instead of growing so the page can scroll to them
+  // (TASKS.md M20.7). Since M49 the reader sets the height with the bottom
+  // edge instead; see `deskRequestedHeight` for how the two combine. Fed to
+  // DeskCanvas.module.css as `--desk-content-height`.
   const contentHeight = useMemo(() => {
-    const maxBottom = Object.values(positions).reduce(
-      (max, position) => Math.max(max, position.y + BOOK_CARD_HEIGHT),
-      0,
-    );
-    return maxBottom + CONTENT_BOTTOM_PADDING;
-  }, [positions]);
+    const defaultPlaced: number[] = [];
+    const placed: { y: number; rotationDeg: number }[] = [];
+    for (const resource of resources) {
+      const position = positions[resource.id];
+      if (!position) continue;
+      if (resource.shelf || placedThisSession.has(resource.id)) {
+        placed.push({ y: position.y, rotationDeg: position.rotation });
+      } else {
+        defaultPlaced.push(position.y);
+      }
+    }
+    return deskRequestedHeight({ savedHeight: deskHeight, defaultPlaced, placed });
+  }, [resources, positions, placedThisSession, deskHeight]);
 
   useEffect(() => {
     setPositions((prev) => {
@@ -141,6 +194,7 @@ export function DeskCanvas({
 
   function persistPosition(resourceId: string, next: ShelfState) {
     setPositions((prev) => ({ ...prev, [resourceId]: next }));
+    setPlacedThisSession((prev) => (prev.has(resourceId) ? prev : new Set(prev).add(resourceId)));
     fetch(`/api/resources/${resourceId}/shelf`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -174,6 +228,61 @@ export function DeskCanvas({
     [overTurntable],
   );
 
+  // M49 §B: where each book is *drawn* — its stored position clamped inside
+  // the rim. Written to the motion values the DOM hit target and the 3D book
+  // both read, and never to the store: a position saved on a wider window (or
+  // before M49) stays as saved until the reader moves that book, so widening
+  // the window again restores the arrangement. Re-applied only when a stored
+  // position or the desk's size actually changes — `positions` also changes on
+  // bring-to-front, mid-drag, and re-applying then would yank the book back
+  // under the pointer.
+  const dragging = useRef(new Set<string>()).current;
+  const applied = useRef(new Map<string, string>()).current;
+  useEffect(() => {
+    if (!deskSize) return;
+    for (const [id, position] of Object.entries(positions)) {
+      const values = motionValues.get(id);
+      if (!values || dragging.has(id)) continue;
+      const key = `${position.x},${position.y},${position.rotation},${deskSize.width},${deskSize.height}`;
+      if (applied.get(id) === key) continue;
+      applied.set(id, key);
+      const shown = clampToDesk(position, position.rotation, deskSize);
+      values.x.set(shown.x);
+      values.y.set(shown.y);
+    }
+  }, [positions, deskSize, motionValues, dragging, applied]);
+
+  const handleDragActive = useCallback(
+    (resourceId: string, active: boolean) => {
+      if (active) dragging.add(resourceId);
+      else dragging.delete(resourceId);
+    },
+    [dragging],
+  );
+
+  // The rail can't be pulled up past the lowest book as it is drawn.
+  const minDeskHeight = useMemo(() => {
+    if (!deskSize) return 0;
+    return lowestBookBottom(
+      Object.values(positions).map((position) => ({
+        y: clampToDesk(position, position.rotation, deskSize).y,
+        rotationDeg: position.rotation,
+      })),
+    );
+  }, [positions, deskSize]);
+
+  const handleDeskHeightCommit = useCallback(
+    (height: number) => {
+      setLiveDeskHeight(height);
+      onDeskHeightChange(height);
+    },
+    [onDeskHeightChange],
+  );
+  // Hand back to the saved value once it has caught up.
+  useEffect(() => {
+    if (liveDeskHeight !== null && savedDeskHeight === liveDeskHeight) setLiveDeskHeight(null);
+  }, [liveDeskHeight, savedDeskHeight]);
+
   const deskBooks: DeskBookPlacement[] = useMemo(
     () =>
       resources.flatMap((resource) => {
@@ -202,7 +311,9 @@ export function DeskCanvas({
     ),
     [deskBooks, listeningEngaged, dropOnTurntable],
   );
-  useScene3DLayer("desk", deskSceneNode);
+  // M49 §C: every caster on the Desk reports its own movement, so the shadow
+  // map is redrawn only on frames where something moved.
+  useScene3DLayer("desk", deskSceneNode, DESK_LAYER_OPTIONS);
 
   return (
     <motion.div
@@ -239,6 +350,8 @@ export function DeskCanvas({
               show3D={show3D}
               onDragOver={handleDragOver}
               onDrop={handleDrop}
+              bounds={deskSize ? deskDragBounds(position.rotation, deskSize) : null}
+              onDragActive={handleDragActive}
             />
           );
         })}
@@ -251,6 +364,14 @@ export function DeskCanvas({
           dropActive={dropOnTurntable}
         />
       </div>
+      {deskSize && (
+        <DeskResizeHandle
+          height={deskSize.height}
+          minHeight={minDeskHeight}
+          onPreview={setLiveDeskHeight}
+          onCommit={handleDeskHeightCommit}
+        />
+      )}
       <CursorTrail containerRef={containerRef} enabled={cursorTrailEnabled && !reducedMotion} />
     </motion.div>
   );

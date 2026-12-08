@@ -99,6 +99,9 @@ export function SettingsPage({ titleId }: SettingsPageProps = {}) {
     setSaveMessage(null);
     try {
       const body: SettingsUpdate = { ...form };
+      // M49 §B: owned by the Desk's bottom-edge handle, not by this form —
+      // echoing back the value read when Settings opened could undo a resize.
+      delete body.deskHeight;
       const res = await fetch("/api/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },

@@ -13,6 +13,7 @@ const SETTINGS: Settings = {
   vaultPath: "",
   cursorStyle: "custom",
   cursorTrailEnabled: true,
+  deskHeight: 0,
   spreadMode: "single",
   pageTransition: "slide",
   readerMargin: "normal",

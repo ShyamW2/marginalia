@@ -34,6 +34,16 @@
   --desk-grain: #dccfb5;
   --desk-rim: #c3b092;
 
+  /* The floor under the desk (M49 §C), seen through the page's margins. Oak
+   * boards a clear step darker than the desk, so the desk reads as a piece of
+   * furniture standing on something — but light enough that the page heading,
+   * which sits over it, keeps its contrast: --color-text is about 7.2:1 on
+   * --desk-floor and still 4.9:1 on a seam at full strength, so no part of
+   * the boards under the header drops below AA. */
+  --desk-floor: #c2b194;
+  --desk-floor-grain: #ab9a7c;
+  --desk-floor-seam: #a39174;
+
   /* The turntable (M23 §C). Darker than anything else on the desk on
    * purpose: it is a machine sitting on a board, and the one object in the
    * room allowed to read as manufactured rather than as paper or timber.
@@ -115,6 +125,9 @@
   --desk-surface: #2b2721;
   --desk-grain: #211e19;
   --desk-rim: #453e33;
+  --desk-floor: #14120f;
+  --desk-floor-grain: #0c0b09;
+  --desk-floor-seam: #050403;
   --turntable-plinth: #171512;
   --turntable-metal: #8d8272;
 
@@ -139,6 +152,9 @@
     --desk-surface: #2b2721;
     --desk-grain: #211e19;
     --desk-rim: #453e33;
+    --desk-floor: #14120f;
+    --desk-floor-grain: #0c0b09;
+    --desk-floor-seam: #050403;
     --turntable-plinth: #171512;
     --turntable-metal: #8d8272;
 

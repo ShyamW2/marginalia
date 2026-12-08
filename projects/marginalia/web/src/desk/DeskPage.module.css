@@ -10,6 +10,28 @@
 
 .deskMode {
   max-width: none;
+  /* M49 §C: the room the desk stands in. With 3D on, the canvas draws a floor
+     over this (settled decision 14c: it paints over the page), so this is the
+     2D presentation's floor — reduced motion, or a lost context — in the same
+     tone, lit from the same upper left, with no texture. */
+  min-height: 100dvh;
+  border-radius: 0;
+  background:
+    radial-gradient(
+      ellipse 90% 80% at 38% 30%,
+      transparent 40%,
+      color-mix(in srgb, var(--desk-floor) 55%, black) 130%
+    ),
+    var(--desk-floor);
+}
+
+/* Above the canvas (a fixed `z-index: 0` layer that paints over the page), so
+   the heading and the upload rows stay readable over the 3D floor — settled
+   decision 14c's layering contract. */
+.deskMode .headerRow,
+.deskMode .uploadList {
+  position: relative;
+  z-index: 1;
 }
 
 .dragging {

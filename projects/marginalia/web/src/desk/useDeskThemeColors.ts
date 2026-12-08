@@ -7,6 +7,10 @@ export interface DeskThemeColors {
   grain: string;
   /** The raised lip around the desk's edge. */
   rim: string;
+  /** The floor the desk stands on (M49 §C), its grain, and its board seams. */
+  floor: string;
+  floorGrain: string;
+  floorSeam: string;
   /** The turntable's cabinet (M23 §C). */
   plinth: string;
   /** Its spindle, arm and trim. */
@@ -22,6 +26,9 @@ const FALLBACK: DeskThemeColors = {
   surface: "#eee6d6",
   grain: "#dccfb5",
   rim: "#c3b092",
+  floor: "#c2b194",
+  floorGrain: "#ab9a7c",
+  floorSeam: "#a39174",
   plinth: "#3a322a",
   metal: "#b9ac93",
   accent: "#c98b3a",
@@ -34,6 +41,9 @@ function readDeskColors(): DeskThemeColors {
     surface: v("--desk-surface", FALLBACK.surface),
     grain: v("--desk-grain", FALLBACK.grain),
     rim: v("--desk-rim", FALLBACK.rim),
+    floor: v("--desk-floor", FALLBACK.floor),
+    floorGrain: v("--desk-floor-grain", FALLBACK.floorGrain),
+    floorSeam: v("--desk-floor-seam", FALLBACK.floorSeam),
     plinth: v("--turntable-plinth", FALLBACK.plinth),
     metal: v("--turntable-metal", FALLBACK.metal),
     accent: v("--color-accent", FALLBACK.accent),

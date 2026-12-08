@@ -131,7 +131,7 @@ import {
   READER_MARGIN_PX,
   turnZoneForVisibleX,
 } from "./readerGeometry.js";
-import { HINGE_ARC_RADIUS_MODE, usePageTurnAnimation } from "./usePageTurnAnimation.js";
+import { HINGE_ARC_RADIUS_MODE, HINGE_UNROLL, usePageTurnAnimation } from "./usePageTurnAnimation.js";
 import { useFullscreenChrome } from "./useFullscreenChrome.js";
 import { useReaderPaneWidth } from "./useReaderPaneWidth.js";
 import { useReaderStripLayout } from "./useReaderStripLayout.js";
@@ -4270,6 +4270,7 @@ export function ReaderView({
                   getPointer={getFoldPointer}
                   getArc={getFoldArc}
                   arcRadiusMode={HINGE_ARC_RADIUS_MODE}
+                  unrollPastBinding={HINGE_UNROLL}
                   getBack={getFoldBack}
                   onDrawCost={handleDrawCost}
                 />

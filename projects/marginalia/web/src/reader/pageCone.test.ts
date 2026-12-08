@@ -13,13 +13,26 @@ import {
   curlArcLength,
   deformPoint,
   deformPointOnCone,
+  computeTurnFold,
+  computeGutterFold,
+  gutterAngleAt,
+  DEFAULT_GUTTER_OPTIONS,
+  maxTurnRise,
+  fitTurnToFrame,
+  turnOverflow,
+  turnSheetOverflow,
+  turnSettlePointer,
+  sampleConeAt,
+  DEFAULT_TURN_OPTIONS,
   spineEdgeForAnchor,
   syntheticFoldPointer,
   syntheticHingePointer,
   type Corner,
   type FoldAnchor,
   type Point,
+  type TurnFrame,
 } from "./pageFold.js";
+import { buildFoldMesh } from "./foldMesh.js";
 
 /**
  * M27, "the geometry grows an apex" and "the sheet hinges at the spine". The
@@ -680,5 +693,484 @@ describe("syntheticHingePointer — the flat sweep is not a path a bound sheet c
       expect(end.y).toBe(c.y);
       expect(end.x).toBeCloseTo(2 * sx - c.x, 9);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M49 §A — the turn: a rotation about the spine on top of the cone
+// ---------------------------------------------------------------------------
+
+const TURN_ANGLES = [Math.PI / 4, Math.PI / 2, (3 * Math.PI) / 4, Math.PI];
+
+function mirrorAcrossSpine(anchor: FoldAnchor, p: Point, width: number): Point {
+  const sx = spineX(anchor, width);
+  return { x: 2 * sx - p.x, y: p.y };
+}
+
+function spineCorners(anchor: FoldAnchor, width: number, height: number): Point[] {
+  const sx = spineX(anchor, width);
+  return [
+    { x: sx, y: 0 },
+    { x: sx, y: height },
+  ];
+}
+
+function leafGrid(width: number, height: number, n = 6): Point[] {
+  const out: Point[] = [];
+  for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) out.push({ x: (width * i) / n, y: (height * j) / n });
+  return out;
+}
+
+describe("the turn as an input to the cone (M49 §A)", () => {
+  it("is exactly the M27 cone at theta = 0, bit for bit", () => {
+    for (const anchor of ANCHORS) {
+      for (const depth of DEPTHS) {
+        const cone = computeConeFold(anchor, draggedPointer(anchor, depth), W, H);
+        if (!cone) continue;
+        const zero = { ...cone, theta: 0, rise: 0.3 };
+        for (const p of leafGrid(W, H)) {
+          expect(deformPointOnCone(zero, p)).toEqual(deformPointOnCone(cone, p));
+          expect(coneLiftAt(zero, p)).toBe(coneLiftAt(cone, p));
+          expect(sampleConeAt(zero, p)).toEqual(sampleConeAt(cone, p));
+        }
+      }
+    }
+  });
+
+  for (const theta of TURN_ANGLES) {
+    it(`keeps both spine corners within a pixel at theta = ${(theta / Math.PI).toFixed(2)}π`, () => {
+      for (const anchor of ANCHORS) {
+        for (const depth of DEPTHS) {
+          const cone = computeConeFold(anchor, draggedPointer(anchor, depth), W, H);
+          if (!cone) continue;
+          for (const rise of [1, 0.25]) {
+            const turned = { ...cone, theta, rise };
+            for (const corner of spineCorners(anchor, W, H)) {
+              const at = deformPointOnCone(turned, corner);
+              expect(Math.hypot(at.x - corner.x, at.y - corner.y)).toBeLessThan(1);
+              expect(coneLiftAt(turned, corner)).toBeLessThan(1);
+            }
+          }
+        }
+      }
+    });
+
+    it(`agrees with itself between sampleConeAt and the one-at-a-time functions at ${(theta / Math.PI).toFixed(2)}π`, () => {
+      const anchor = PINCHES[0]!;
+      const cone = { ...computeConeFold(anchor, draggedPointer(anchor, 0.35), W, H)!, theta, rise: 0.6 };
+      for (const p of leafGrid(W, H)) {
+        const sample = sampleConeAt(cone, p);
+        const at = deformPointOnCone(cone, p);
+        expect(sample.at.x).toBeCloseTo(at.x, 6);
+        expect(sample.at.y).toBeCloseTo(at.y, 6);
+        expect(sample.lift).toBeCloseTo(coneLiftAt(cone, p), 6);
+        expect(sample.phi).toBeGreaterThanOrEqual(0);
+        expect(sample.phi).toBeLessThanOrEqual(Math.PI + 1e-9);
+      }
+    });
+  }
+
+  it("lays a flat sheet on its own mirror at zero height at theta = PI", () => {
+    const anchor = CORNERS[3]!;
+    const flat = { ...computeConeFold(anchor, draggedPointer(anchor, 0.35), W, H)!, arcAngle: 0, theta: Math.PI };
+    for (const p of leafGrid(W, H)) {
+      const at = deformPointOnCone(flat, p);
+      const mirror = mirrorAcrossSpine(anchor, p, W);
+      expect(at.x).toBeCloseTo(mirror.x, 6);
+      expect(at.y).toBeCloseTo(mirror.y, 6);
+      expect(coneLiftAt(flat, p)).toBeCloseTo(0, 9);
+    }
+  });
+
+  it("scales only the height the turn adds, never where the sheet lands", () => {
+    const anchor = CORNERS[0]!;
+    const cone = computeConeFold(anchor, draggedPointer(anchor, 0.35), W, H)!;
+    for (const p of leafGrid(W, H)) {
+      const rigid = { ...cone, theta: Math.PI / 3, rise: 1 };
+      const low = { ...cone, theta: Math.PI / 3, rise: 0.2 };
+      expect(deformPointOnCone(low, p)).toEqual(deformPointOnCone(rigid, p));
+      expect(coneLiftAt(low, p)).toBeLessThanOrEqual(coneLiftAt(rigid, p) + 1e-9);
+    }
+  });
+});
+
+/** The synthetic turn's pointer path, sampled finely enough to find every
+ * angle band the tests ask about. */
+function turnPath(anchor: FoldAnchor, width: number, height: number, steps = 90): Point[] {
+  const out: Point[] = [];
+  for (let i = 1; i <= steps; i++) out.push(syntheticHingePointer(anchor, width, height, i / steps));
+  return out;
+}
+
+describe("computeTurnFold (M49 §A)", () => {
+  for (const leaf of LEAVES) {
+    describe(`${leaf.mode} leaf`, () => {
+      const { width, height } = leaf;
+
+      it("lands the anchor under the pointer the hinge can honour, at every angle of the turn", () => {
+        for (const anchor of ANCHORS) {
+          const c = anchorPoint(anchor, width, height);
+          const pointers = [
+            ...turnPath(anchor, width, height),
+            // Drags that also move the anchor up or down the page.
+            ...[0.2, 0.5, 0.8].map((t) => {
+              const end = syntheticHingePointer(anchor, width, height, t);
+              return { x: end.x, y: c.y + (height / 2 - c.y) * t };
+            }),
+          ];
+          for (const pointer of pointers) {
+            const cone = computeTurnFold(anchor, pointer, width, height);
+            if (!cone) continue;
+            const reached = constrainToSpineHinge(anchor, pointer, width, height);
+            const at = deformPointOnCone(cone, c);
+            expect(Math.hypot(at.x - reached.x, at.y - reached.y)).toBeLessThan(0.5);
+          }
+        }
+      });
+
+      it("turns through every quarter, monotonically, along a turn", () => {
+        for (const anchor of ANCHORS) {
+          const thetas = turnPath(anchor, width, height).map(
+            (p) => computeTurnFold(anchor, p, width, height)?.theta ?? 0,
+          );
+          for (let i = 1; i < thetas.length; i++) expect(thetas[i]!).toBeGreaterThanOrEqual(thetas[i - 1]! - 1e-6);
+          for (const target of TURN_ANGLES) {
+            expect(thetas.some((t) => Math.abs(t - target) < 0.12)).toBe(true);
+          }
+        }
+      });
+
+      it("keeps the spine edge on the binding at every solved angle", () => {
+        for (const anchor of ANCHORS) {
+          for (const pointer of turnPath(anchor, width, height, 24)) {
+            const cone = computeTurnFold(anchor, pointer, width, height);
+            if (!cone) continue;
+            for (const corner of spineCorners(anchor, width, height)) {
+              const at = deformPointOnCone(cone, corner);
+              expect(Math.hypot(at.x - corner.x, at.y - corner.y)).toBeLessThan(1);
+              expect(coneLiftAt(cone, corner)).toBeLessThan(1);
+            }
+          }
+        }
+      });
+
+      it("lands pixel-identical on the facing leaf: turned by PI, flat, every point on its mirror", () => {
+        for (const anchor of ANCHORS) {
+          const cone = computeTurnFold(anchor, syntheticHingePointer(anchor, width, height, 1), width, height)!;
+          expect(cone.theta).toBeCloseTo(Math.PI, 9);
+          for (const p of leafGrid(width, height)) {
+            const at = deformPointOnCone(cone, p);
+            const mirror = mirrorAcrossSpine(anchor, p, width);
+            expect(Math.abs(at.x - mirror.x)).toBeLessThan(0.01);
+            expect(Math.abs(at.y - mirror.y)).toBeLessThan(0.01);
+            expect(coneLiftAt(cone, p)).toBeLessThan(0.01);
+          }
+        }
+      });
+
+      it("finishes a released turn, and puts a sprung-back one down, exactly", () => {
+        for (const anchor of ANCHORS) {
+          const released = syntheticHingePointer(anchor, width, height, 0.4);
+          const landed = computeTurnFold(
+            anchor,
+            turnSettlePointer(anchor, width, height, released, true, 1),
+            width,
+            height,
+          )!;
+          expect(landed.theta).toBeCloseTo(Math.PI, 9);
+          expect(
+            computeTurnFold(anchor, turnSettlePointer(anchor, width, height, released, false, 1), width, height),
+          ).toBeNull();
+          // And the angle only ever moves one way on the way there.
+          let last = computeTurnFold(anchor, released, width, height)!.theta!;
+          for (let t = 0.1; t <= 1; t += 0.1) {
+            const theta = computeTurnFold(
+              anchor,
+              turnSettlePointer(anchor, width, height, released, true, t),
+              width,
+              height,
+            )!.theta!;
+            expect(theta).toBeGreaterThanOrEqual(last - 1e-6);
+            last = theta;
+          }
+        }
+      });
+
+      it("carries a curl mid-turn that is its full size, not a narrowed one", () => {
+        const anchor = { edge: "right", t: 0.5 } as const;
+        const arcTarget = curlArcLength(width, height);
+        const mid = computeTurnFold(anchor, syntheticHingePointer(anchor, width, height, 0.35), width, height)!;
+        expect(mid.theta!).toBeGreaterThan(Math.PI / 4);
+        // The roll's physical size at the anchor is the target, uncapped by
+        // the sweep — the relax that used to shrink it late is gone.
+        expect(mid.arcAngle * mid.anchorRadius).toBeCloseTo(arcTarget, 6);
+      });
+
+      it("has no fold for a pointer that hasn't moved", () => {
+        for (const anchor of ANCHORS) {
+          expect(computeTurnFold(anchor, anchorPoint(anchor, width, height), width, height)).toBeNull();
+        }
+      });
+    });
+  }
+
+  it("honours its options: no curl is a rigid turn", () => {
+    const anchor = CORNERS[3]!;
+    const cone = computeTurnFold(anchor, syntheticHingePointer(anchor, W, H, 0.3), W, H, undefined, {
+      ...DEFAULT_TURN_OPTIONS,
+      curl: 0,
+    })!;
+    expect(cone.arcAngle).toBe(0);
+    // A rigid sheet's anchor is foreshortened straight toward the spine.
+    const c = anchorPoint(anchor, W, H);
+    expect(deformPointOnCone(cone, c).y).toBeCloseTo(c.y, 6);
+  });
+});
+
+/**
+ * The layouts the looming was measured on (NOTES.md "M49 §A — the looming"),
+ * as `.pageClip`'s rect in the reader on a 1470×956 window — the MacBook
+ * Air's default — windowed and immersive, spread and single-page.
+ */
+function frames(): { name: string; frame: TurnFrame }[] {
+  const distance = Math.min(1400, Math.max(620, 956 * 0.9));
+  const base = { viewportWidth: 1470, viewportHeight: 956, distance, spine: "left" as const };
+  return [
+    { name: "spread, windowed", frame: { ...base, leafLeft: 36 + 677, leafTop: 73, leafWidth: 677, leafHeight: 807 } },
+    { name: "single, windowed", frame: { ...base, leafLeft: 336, leafTop: 73, leafWidth: 754, leafHeight: 807 } },
+    { name: "spread, immersive", frame: { ...base, leafLeft: 17 + 696, leafTop: 13, leafWidth: 696, leafHeight: 926 } },
+    { name: "single, immersive", frame: { ...base, leafLeft: 17, leafTop: 13, leafWidth: 1392, leafHeight: 926 } },
+  ];
+}
+
+describe("maxTurnRise (M49 §A, decision 4)", () => {
+  for (const { name, frame } of frames()) {
+    it(`keeps a turning sheet inside the viewport at every angle — ${name}`, () => {
+      const rise = maxTurnRise(frame);
+      expect(rise).toBeGreaterThanOrEqual(0);
+      expect(rise).toBeLessThanOrEqual(1);
+      for (let i = 0; i <= 360; i++) {
+        expect(turnOverflow(frame, (Math.PI * i) / 360, rise)).toBeLessThan(1);
+      }
+    });
+  }
+
+  it("is the whole height where there is room for it, and next to none where the leaf fills the view", () => {
+    const tall = { ...frames()[0]!.frame, viewportHeight: 4000, leafTop: (4000 - 807) / 2, distance: 4000 * 3 };
+    expect(maxTurnRise(tall)).toBe(1);
+    const immersive = frames()[2]!.frame;
+    expect(maxTurnRise(immersive)).toBeLessThan(0.1);
+  });
+
+  it("leaves room for a curl riding on top when asked to", () => {
+    const frame = frames()[0]!.frame;
+    expect(maxTurnRise(frame, 40)).toBeLessThan(maxTurnRise(frame));
+  });
+});
+
+describe("fitTurnToFrame (M49 §A, decision 4, curl included)", () => {
+  const anchors: FoldAnchor[] = [{ edge: "right", t: 0.5 }, "bottomRight", "topRight", { edge: "right", t: 0.22 }];
+  for (const { name, frame } of frames()) {
+    it(`keeps the projected sheet, curl and all, inside the viewport through a whole turn — ${name}`, () => {
+      for (const anchor of anchors) {
+        const fit = fitTurnToFrame(frame, anchor);
+        const options = { ...DEFAULT_TURN_OPTIONS, ...fit };
+        const w = frame.leafWidth;
+        const h = frame.leafHeight;
+        const c = anchorPoint(anchor, w, h);
+        // A finer path than the fit sampled, plus drags off it.
+        const pointers = [
+          ...turnPath(anchor, w, h, 120),
+          ...[0.25, 0.5, 0.75].map((t) => {
+            const end = syntheticHingePointer(anchor, w, h, t);
+            return { x: end.x, y: c.y + (h / 2 - c.y) * 0.5 };
+          }),
+        ];
+        for (const pointer of pointers) {
+          const cone = computeTurnFold(anchor, pointer, w, h, undefined, options);
+          if (cone) expect(turnSheetOverflow(frame, cone)).toBeLessThan(2);
+        }
+      }
+    });
+  }
+
+  it("leaves a windowed spread a real rise and a real curl", () => {
+    const fit = fitTurnToFrame(frames()[0]!.frame, { edge: "right", t: 0.5 });
+    expect(fit.rise * frames()[0]!.frame.leafWidth).toBeGreaterThan(40);
+    expect(fit.curl).toBeGreaterThan(0.2);
+  });
+});
+
+/**
+ * The gutter hinge (operator, 2026-09-18): the M27 cone with only the strip
+ * next to the spine bending up, late in the turn. It must leave the cone's
+ * promises alone — the spine fixed, the anchor under the pointer, the landing
+ * the M27 one — and be the cone exactly wherever it is shut.
+ */
+describe("the gutter hinge", () => {
+  const corners: Corner[] = ["topLeft", "topRight", "bottomLeft", "bottomRight"];
+  const spineX = (anchor: Corner) => (spineEdgeForAnchor(anchor) === "left" ? 0 : W);
+
+  it("is shut before it opens and by the landing, and open at its peak", () => {
+    const o = DEFAULT_GUTTER_OPTIONS;
+    expect(gutterAngleAt(0, o)).toBe(0);
+    expect(gutterAngleAt(o.from, o)).toBe(0);
+    expect(gutterAngleAt(o.peak, o)).toBeCloseTo(o.angle, 12);
+    expect(gutterAngleAt(1, o)).toBe(0);
+  });
+
+  it("is the M27 cone bit for bit wherever it is shut", () => {
+    for (const anchor of corners) {
+      for (const t of [0.2, 0.5, DEFAULT_GUTTER_OPTIONS.from - 0.02, 1]) {
+        const pointer = syntheticHingePointer(anchor, W, H, t);
+        const plain = computeConeFold(anchor, pointer, W, H)!;
+        const bent = computeGutterFold(anchor, pointer, W, H)!;
+        expect(bent).toEqual(plain);
+      }
+    }
+  });
+
+  it("keeps both spine corners exactly where they are while it is open", () => {
+    for (const anchor of corners) {
+      for (const t of [0.7, 0.8, 0.9]) {
+        const cone = computeGutterFold(anchor, syntheticHingePointer(anchor, W, H, t), W, H)!;
+        expect(cone.gutter?.angle ?? 0).toBeGreaterThan(0);
+        for (const y of [0, H]) {
+          const s = sampleConeAt(cone, { x: spineX(anchor), y });
+          expect(Math.hypot(s.at.x - spineX(anchor), s.at.y - y, s.lift)).toBeLessThan(1);
+        }
+      }
+    }
+  });
+
+  it("lifts the root off the gutter, and keeps the anchor under the pointer where the cone does", () => {
+    for (const anchor of corners) {
+      for (const t of [0.7, 0.75, 0.8]) {
+        const pointer = syntheticHingePointer(anchor, W, H, t);
+        const cone = computeGutterFold(anchor, pointer, W, H)!;
+        const plain = computeConeFold(anchor, pointer, W, H)!;
+        const c = anchorPoint(anchor, W, H);
+        const target = constrainToSpineHinge(anchor, pointer, W, H);
+        const landed = sampleConeAt(cone, c).at;
+        const plainLanded = sampleConeAt(plain, c).at;
+        const miss = Math.hypot(landed.x - target.x, landed.y - target.y);
+        expect(miss).toBeLessThan(Math.max(0.5, Math.hypot(plainLanded.x - target.x, plainLanded.y - target.y) + 0.5));
+        const root = { x: spineX(anchor) + (spineX(anchor) === 0 ? 1 : -1) * 20, y: H / 2 };
+        expect(sampleConeAt(cone, root).lift).toBeGreaterThan(sampleConeAt(plain, root).lift + 1);
+      }
+    }
+  });
+
+  it("agrees with itself: deformPointOnCone and coneLiftAt are sampleConeAt's", () => {
+    const cone = computeGutterFold("topRight", syntheticHingePointer("topRight", W, H, 0.8), W, H)!;
+    for (const p of [
+      { x: 10, y: 30 },
+      { x: 120, y: 400 },
+      { x: 450, y: 200 },
+    ]) {
+      const s = sampleConeAt(cone, p);
+      expect(deformPointOnCone(cone, p)).toEqual(s.at);
+      expect(coneLiftAt(cone, p)).toBe(s.lift);
+    }
+  });
+
+  it("draws the bend in strips without outgrowing the mesh", () => {
+    for (const anchor of corners) {
+      for (const t of [0.7, 0.8, 0.9]) {
+        const cone = computeGutterFold(anchor, syntheticHingePointer(anchor, W, H, t), W, H)!;
+        const mesh = buildFoldMesh(cone, W, H)!;
+        const plain = buildFoldMesh({ ...cone, gutter: undefined }, W, H)!;
+        expect(mesh.vertexCount).toBeGreaterThan(plain.vertexCount);
+        expect(mesh.vertexCount).toBeLessThan(2000);
+      }
+    }
+  });
+});
+
+/**
+ * Past the binding (operator, 2026-09-18: "the page won't curl beyond a
+ * certain point" on a straight mid-edge drag). With `unroll`, once the crease
+ * reaches the spine the roll turns up into it instead of parking, so the
+ * anchor keeps following the pointer to its mirror — and lands there flat.
+ */
+describe("unrolling past the binding", () => {
+  const mid: FoldAnchor = { edge: "right", t: 0.5 };
+  const anchors: FoldAnchor[] = [mid, "topRight", "bottomRight", { edge: "left", t: 0.5 }, "topLeft"];
+  const spineX = (anchor: FoldAnchor) => (spineEdgeForAnchor(anchor) === "left" ? 0 : W);
+  const across = (anchor: FoldAnchor, depth: number) => {
+    const c = anchorPoint(anchor, W, H);
+    const s = spineX(anchor);
+    return { x: s + (s - c.x) * depth, y: c.y };
+  };
+
+  it("is the M27 cone until the crease reaches the binding", () => {
+    for (const anchor of anchors) {
+      for (const depth of [-0.6, -0.2, 0, 0.3]) {
+        const pointer = across(anchor, depth);
+        expect(computeConeFold(anchor, pointer, W, H, undefined, "anchor", true)).toEqual(
+          computeConeFold(anchor, pointer, W, H),
+        );
+      }
+    }
+  });
+
+  it("keeps the anchor under the pointer where the M27 cone parks short of it", () => {
+    const parked = computeConeFold(mid, across(mid, 0.95), W, H)!;
+    const c = anchorPoint(mid, W, H);
+    // The stall, as reported: the M27 cone leaves a mid-edge drag well short.
+    expect(Math.abs(sampleConeAt(parked, c).at.x - across(mid, 0.95).x)).toBeGreaterThan(50);
+    for (const anchor of anchors) {
+      const a = anchorPoint(anchor, W, H);
+      for (const depth of [0.7, 0.85, 0.95, 0.99]) {
+        const pointer = across(anchor, depth);
+        const target = constrainToSpineHinge(anchor, pointer, W, H);
+        const cone = computeConeFold(anchor, pointer, W, H, undefined, "anchor", true)!;
+        const landed = sampleConeAt(cone, a).at;
+        expect(Math.hypot(landed.x - target.x, landed.y - target.y)).toBeLessThan(1);
+      }
+    }
+  });
+
+  it("keeps both spine corners on the page, and lifts the root off the gutter", () => {
+    for (const anchor of anchors) {
+      const cone = computeConeFold(anchor, across(anchor, 0.9), W, H, undefined, "anchor", true)!;
+      for (const y of [0, H]) {
+        const s = sampleConeAt(cone, { x: spineX(anchor), y });
+        expect(Math.hypot(s.at.x - spineX(anchor), s.at.y - y, s.lift)).toBeLessThan(1);
+      }
+      const root = { x: spineX(anchor) + (spineX(anchor) === 0 ? 15 : -15), y: H / 2 };
+      expect(sampleConeAt(cone, root).phi).toBeGreaterThan(0.3);
+    }
+  });
+
+  it("lands flat on the facing leaf at the mirror, without shrinking the roll", () => {
+    for (const anchor of anchors) {
+      const cone = computeConeFold(anchor, across(anchor, 1), W, H, undefined, "anchor", true)!;
+      for (const p of [
+        { x: 30, y: 40 },
+        { x: W / 2, y: H / 2 },
+        { x: W - 30, y: H - 40 },
+      ]) {
+        const s = sampleConeAt(cone, p);
+        expect(s.lift).toBeLessThan(1);
+        expect(Math.abs(s.at.x - (2 * spineX(anchor) - p.x))).toBeLessThan(1);
+      }
+    }
+  });
+
+  it("agrees with itself, and meshes within budget", () => {
+    const cone = computeConeFold(mid, across(mid, 0.9), W, H, undefined, "anchor", true)!;
+    for (const p of [
+      { x: 10, y: 30 },
+      { x: 300, y: 400 },
+      { x: 590, y: 700 },
+    ]) {
+      const s = sampleConeAt(cone, p);
+      expect(deformPointOnCone(cone, p)).toEqual(s.at);
+      expect(coneLiftAt(cone, p)).toBe(s.lift);
+    }
+    const mesh = buildFoldMesh(cone, W, H)!;
+    expect(mesh.vertexCount).toBeGreaterThan(0);
+    expect(mesh.vertexCount).toBeLessThan(1024);
   });
 });

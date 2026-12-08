@@ -8,6 +8,10 @@ import {
   anchorPoint,
   computeConeFold,
   computeFold,
+  DEFAULT_GUTTER_OPTIONS,
+  computeTurnFold,
+  DEFAULT_TURN_OPTIONS,
+  fitTurnToFrame,
   curlArcLength,
   drawPageFold,
   hingeRelease,
@@ -16,10 +20,14 @@ import {
   samplePaperColor,
   settleArc,
   syntheticHingePointer,
+  turnSettlePointer,
   type ArcRadiusMode,
   type FoldAnchor,
+  type GutterOptions,
   type Point,
+  type TurnOptions,
 } from "../src/reader/pageFold.js";
+import { deskPerspectiveDistance } from "../src/desk/deskDepthMath.js";
 // @ts-expect-error - plain JS fixture shared with pageFold.html
 import { BODY, NEXT, THEMES, foldStates, makeMarkerPage, makePage, makeSpread } from "./samplePage.js";
 
@@ -134,6 +142,51 @@ const DEFAULT_DYNAMIC_ARC = q.get("dynamicArc") === "1";
 const DEFAULT_ARC_START = Number(q.get("arcStart") ?? 1.6);
 const DEFAULT_ARC_MID = Number(q.get("arcMid") ?? 0.9);
 const DEFAULT_ARC_END = Number(q.get("arcEnd") ?? 1.3);
+
+/**
+ * M49 §A's design gate: the same stage, the same gesture, and a switch between
+ * the M27 hinge and **the turn** — a rotation about the spine carrying the
+ * curl (`computeTurnFold`). Only one stage can be the mesh, so the comparison
+ * is a toggle rather than two stages; flip it and repeat the drag.
+ *
+ * - `?sheet=turn|hinge` — which one the cone stage draws. Default `hinge`.
+ * - `?fit=1` (default) sizes the turn's rise and curl so the whole sheet stays
+ *   inside this window at every angle (decision 4, `fitTurnToFrame`) for the
+ *   stage where it sits now; `?fit=0` hands both to the sliders.
+ * - `?rise=`, `?curl=`, `?relax=` — `TurnOptions`, see `pageFold.ts`.
+ *
+ * The commit threshold is the same slider as the hinge's, read as **travel**:
+ * a turn commits at the angle a drag reaches after the same distance the
+ * hinge commits at (`turnCommitAngle`), so the two feel alike to release.
+ * The settle is a straight path to the landing; there is no `settleArc`,
+ * because the turn lands flat on its own.
+ *
+ * `?sheet=gutter` is the operator's answer to the turn (2026-09-18): the M27
+ * hinge — its curl, its travel, its release and landing, all unchanged — plus
+ * the **gutter hinge**, the strip next to the spine bending up off the page
+ * late in the turn while the rest keeps the cone's curl (`computeGutterFold`).
+ * `?gAngle=` (degrees), `?gZone=` (× leaf width), `?gFrom=`, `?gPeak=`
+ * (progress) — `GutterOptions`.
+ *
+ * `?unroll=1` (default) — past the binding the roll turns up into the spine
+ * instead of parking (`computeConeFold`'s `unroll`): the operator's "won't
+ * curl past a certain point" on a straight mid-edge drag. It applies to both
+ * the hinge and the gutter, and with it on a committed release keeps its roll
+ * — the landing is flat on its own, so `settleArc` is not run. `?unroll=0` is
+ * the M27 behaviour exactly.
+ */
+const DEFAULT_UNROLL = q.get("unroll") !== "0";
+type Sheet = "hinge" | "turn" | "gutter";
+const SHEET_PARAM = q.get("sheet");
+const DEFAULT_SHEET: Sheet = SHEET_PARAM === "turn" || SHEET_PARAM === "gutter" ? SHEET_PARAM : "hinge";
+const DEFAULT_G_ANGLE = Number(q.get("gAngle") ?? Math.round((DEFAULT_GUTTER_OPTIONS.angle * 180) / Math.PI));
+const DEFAULT_G_ZONE = Number(q.get("gZone") ?? DEFAULT_GUTTER_OPTIONS.zone);
+const DEFAULT_G_FROM = Number(q.get("gFrom") ?? DEFAULT_GUTTER_OPTIONS.from);
+const DEFAULT_G_PEAK = Number(q.get("gPeak") ?? DEFAULT_GUTTER_OPTIONS.peak);
+const DEFAULT_FIT = q.get("fit") !== "0";
+const DEFAULT_RISE = Number(q.get("rise") ?? 1);
+const DEFAULT_CURL = Number(q.get("curl") ?? DEFAULT_TURN_OPTIONS.curl);
+const DEFAULT_RELAX = Number(q.get("relax") ?? DEFAULT_TURN_OPTIONS.relaxFrom);
 
 const CARD_WIDTH = MODE === "spread" ? W * 2 : W;
 /** A `next` turn peels the right leaf; in single-page mode the leaf is the card. */
@@ -380,6 +433,39 @@ function Harness() {
   const arcEndRef = useRef(arcEnd);
   arcEndRef.current = arcEnd;
 
+  // M49 §A: the turn's knobs. `turnRef` is what the fold reads each frame —
+  // `null` while the stage draws the hinge.
+  const [sheet, setSheet] = useState<Sheet>(DEFAULT_SHEET);
+  const [fit, setFit] = useState(DEFAULT_FIT);
+  const [rise, setRise] = useState(DEFAULT_RISE);
+  const [curl, setCurl] = useState(DEFAULT_CURL);
+  const [relaxFrom, setRelaxFrom] = useState(DEFAULT_RELAX);
+  const [fitted, setFitted] = useState<{ rise: number; curl: number } | null>(null);
+  const turnRef = useRef<TurnOptions | null>(null);
+  turnRef.current =
+    sheet === "turn"
+      ? {
+          ...DEFAULT_TURN_OPTIONS,
+          rise: fit && fitted ? fitted.rise : rise,
+          curl: fit && fitted ? fitted.curl : curl,
+          relaxFrom,
+          arcRadiusMode,
+        }
+      : null;
+  // The gutter hinge's knobs; `gutterRef` is `null` unless the stage draws it.
+  const [gAngle, setGAngle] = useState(DEFAULT_G_ANGLE);
+  const [gZone, setGZone] = useState(DEFAULT_G_ZONE);
+  const [gFrom, setGFrom] = useState(DEFAULT_G_FROM);
+  const [gPeak, setGPeak] = useState(DEFAULT_G_PEAK);
+  const [unroll, setUnroll] = useState(DEFAULT_UNROLL);
+  const unrollRef = useRef(unroll);
+  unrollRef.current = unroll;
+  const gutterRef = useRef<GutterOptions | null>(null);
+  gutterRef.current =
+    sheet === "gutter"
+      ? { angle: (gAngle * Math.PI) / 180, zone: gZone, from: gFrom, peak: Math.max(gFrom + 0.01, gPeak) }
+      : null;
+
   /** The multiplier on `curlArcLength` at a given point in the turn —
    * `progress` is `HingeRelease.progress`'s own angular fraction (0 at rest,
    * 1 fully turned), read live off the current pointer with no dependency on
@@ -414,8 +500,37 @@ function Harness() {
     url.searchParams.set("arcStart", String(arcStart));
     url.searchParams.set("arcMid", String(arcMid));
     url.searchParams.set("arcEnd", String(arcEnd));
+    url.searchParams.set("sheet", sheet);
+    url.searchParams.set("fit", fit ? "1" : "0");
+    url.searchParams.set("rise", String(rise));
+    url.searchParams.set("curl", String(curl));
+    url.searchParams.set("relax", String(relaxFrom));
+    url.searchParams.set("gAngle", String(gAngle));
+    url.searchParams.set("gZone", String(gZone));
+    url.searchParams.set("gFrom", String(gFrom));
+    url.searchParams.set("gPeak", String(gPeak));
+    url.searchParams.set("unroll", unroll ? "1" : "0");
     history.replaceState(null, "", url);
-  }, [commitAt, settleScale, arcScale, arcRadiusMode, dynamicArc, arcStart, arcMid, arcEnd]);
+  }, [
+    commitAt,
+    settleScale,
+    arcScale,
+    arcRadiusMode,
+    dynamicArc,
+    arcStart,
+    arcMid,
+    arcEnd,
+    sheet,
+    fit,
+    rise,
+    curl,
+    relaxFrom,
+    gAngle,
+    gZone,
+    gFrom,
+    gPeak,
+    unroll,
+  ]);
 
   // Refs, not state: these move every frame and only the canvases may re-read
   // them. `anchor` is the exception — `PageFold3D` keys its layer on it, so it
@@ -460,6 +575,39 @@ function Harness() {
     };
   }, [readOrigin]);
 
+  /** The turn's frame budget for where the stage sits in this window —
+   * recomputed on a resize, and on a press, since scrolling moves the stage. */
+  const refit = useCallback(() => {
+    const rect = coneStage.current?.getBoundingClientRect();
+    if (!rect) return;
+    const next = fitTurnToFrame(
+      {
+        leafLeft: rect.left + LEAF_X,
+        leafTop: rect.top,
+        leafWidth: W,
+        leafHeight: H,
+        spine: GRAB_EDGE === "right" ? "left" : "right",
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        distance: deskPerspectiveDistance(window.innerHeight),
+      },
+      anchorRef.current,
+      arcTargetAt(0),
+      { ...DEFAULT_TURN_OPTIONS, curl: curlRef.current, relaxFrom: relaxRef.current },
+    );
+    setFitted((prev) => (prev && prev.rise === next.rise && prev.curl === next.curl ? prev : next));
+  }, [arcTargetAt]);
+  const curlRef = useRef(curl);
+  curlRef.current = curl;
+  const relaxRef = useRef(relaxFrom);
+  relaxRef.current = relaxFrom;
+  useEffect(() => {
+    if (sheet !== "turn" || !fit) return;
+    refit();
+    window.addEventListener("resize", refit);
+    return () => window.removeEventListener("resize", refit);
+  }, [sheet, fit, curl, relaxFrom, refit]);
+
   const onGrab = useCallback((p: Point) => {
     settling.current?.stop();
     settling.current = null;
@@ -467,7 +615,10 @@ function Harness() {
     // hand under the sheet is under its *edge* however far inboard the press
     // landed, which is also why the reader's grab band can be 30% of the page
     // wide without the anchor wandering off the paper.
-    setAnchor(anchorForPinch(GRAB_EDGE, p.y, H));
+    const grabbed = anchorForPinch(GRAB_EDGE, p.y, H);
+    setAnchor(grabbed);
+    anchorRef.current = grabbed;
+    if (turnRef.current) refit();
     dragging.current = true;
     arc.current = arcTargetAt(0); // nothing swept yet
     pointer.current = p;
@@ -476,7 +627,7 @@ function Harness() {
     // turn here would flash the page being revealed under a sheet that has not
     // left the paper. The first drag is what starts a turn.
     setPhase("before");
-  }, [arcTargetAt]);
+  }, [arcTargetAt, refit]);
 
   const onDrag = useCallback((p: Point) => {
     if (settling.current) return; // the sheet is no longer in hand
@@ -488,6 +639,36 @@ function Harness() {
     if (!dragging.current || settling.current) return;
     dragging.current = false;
     const held = anchorRef.current;
+    const turn = turnRef.current;
+    if (turn) {
+      const arcAt = arc.current;
+      const released = pointer.current;
+      const now = computeTurnFold(held, released, W, H, arcAt, turn);
+      if (!now) return;
+      // The hinge's threshold, read as travel: the angle a drag of that
+      // length reaches under the same options.
+      const commitTheta =
+        computeTurnFold(held, syntheticHingePointer(held, W, H, commitAtRef.current), W, H, arcAt, turn)?.theta ?? 0;
+      const commit = (now.theta ?? 0) > commitTheta;
+      const controls = animate(0, 1, {
+        duration: (commit ? 0.16 : 0.18) * settleScaleRef.current,
+        ease: "easeOut",
+        onUpdate: (t) => {
+          pointer.current = turnSettlePointer(held, W, H, released, commit, t);
+        },
+        onComplete: () => {
+          settling.current = null;
+          if (commit) {
+            setPhase("after");
+          } else {
+            pointer.current = anchorPoint(held, W, H);
+            setPhase("before");
+          }
+        },
+      });
+      settling.current = { stop: () => controls.stop() };
+      return;
+    }
     const release = hingeRelease(held, pointer.current, W, H);
     if (!release) return; // never lifted; nothing to land
     const commit = release.progress > commitAtRef.current;
@@ -506,7 +687,7 @@ function Harness() {
         // go, not laid down: it keeps its roll and simply un-peels, which is
         // also what stops the spring-back flattening into the far field on
         // its way home.
-        arc.current = commit ? settleArc(arcAtRelease, t) : arcAtRelease;
+        arc.current = commit && !unrollRef.current ? settleArc(arcAtRelease, t) : arcAtRelease;
       },
       onComplete: () => {
         settling.current = null;
@@ -542,6 +723,23 @@ function Harness() {
       get settling() {
         return settling.current !== null;
       },
+      get sheet() {
+        return turnRef.current ? "turn" : gutterRef.current ? "gutter" : "hinge";
+      },
+      get gutter() {
+        return gutterRef.current;
+      },
+      get unroll() {
+        return unrollRef.current;
+      },
+      get turn() {
+        return turnRef.current;
+      },
+      get theta() {
+        const turn = turnRef.current;
+        if (!turn) return null;
+        return computeTurnFold(anchorRef.current, pointer.current, W, H, arc.current, turn)?.theta ?? 0;
+      },
     };
   }, []);
 
@@ -555,6 +753,9 @@ function Harness() {
    * mid-drag too. Settling has its own driver (`onRelease`'s `onUpdate`) and is
    * left alone here. */
   const getArc = useCallback(() => {
+    // A turn carries its roll at one size throughout: nothing about it has to
+    // shrink for the sheet to land.
+    if (turnRef.current) return (arc.current = arcTargetAt(0));
     if (dragging.current && !settling.current) {
       const release = hingeRelease(anchorRef.current, pointer.current, W, H);
       if (release) arc.current = arcTargetAt(release.progress);
@@ -563,6 +764,8 @@ function Harness() {
   }, [arcTargetAt]);
   const getOrigin = useCallback(() => origin.current, []);
   const getBack = useCallback(() => ({ image: arriving, leafX: 0 }), []);
+  const getTurn = useCallback(() => turnRef.current, []);
+  const getGutter = useCallback(() => gutterRef.current, []);
 
   const under = UNDERLAY[phase];
 
@@ -602,6 +805,33 @@ function Harness() {
         settleScale={settleScale}
         setSettleScale={setSettleScale}
       />
+      <TurnControls
+        sheet={sheet}
+        setSheet={setSheet}
+        fit={fit}
+        setFit={setFit}
+        fitted={fitted}
+        rise={rise}
+        setRise={setRise}
+        curl={curl}
+        setCurl={setCurl}
+        relaxFrom={relaxFrom}
+        setRelaxFrom={setRelaxFrom}
+        unroll={unroll}
+        setUnroll={setUnroll}
+      />
+      {sheet === "gutter" && (
+        <GutterControls
+          angle={gAngle}
+          setAngle={setGAngle}
+          zone={gZone}
+          setZone={setGZone}
+          from={gFrom}
+          setFrom={setGFrom}
+          peak={gPeak}
+          setPeak={setGPeak}
+        />
+      )}
       {MODEL !== "cone" && (
         <Stage label="flat — the shipped painter" {...stageProps}>
           {phase !== "after" && (
@@ -611,7 +841,13 @@ function Harness() {
       )}
       {MODEL !== "flat" && (
         <Stage
-          label="hinged — the cone, as a mesh"
+          label={
+            sheet === "turn"
+              ? "turned — rotation about the spine + curl (M49 §A)"
+              : sheet === "gutter"
+                ? "hinged + gutter — the cone, its root lifting off the spine late"
+                : "hinged — the cone, as a mesh"
+          }
           {...stageProps}
           stageRef={(el) => {
             coneStage.current = el;
@@ -631,6 +867,9 @@ function Harness() {
               getArc={getArc}
               arcRadiusMode={arcRadiusMode}
               getBack={getBack}
+              getTurn={getTurn}
+              getGutter={getGutter}
+              unrollPastBinding={unroll}
             />
           )}
         </Stage>
@@ -805,6 +1044,149 @@ function Controls({
           onChange={(e) => setSettleScale(Number(e.currentTarget.value))}
         />
       </label>
+    </div>
+  );
+}
+
+/** M49 §A: the turn's own panel — see `DEFAULT_SHEET` for what each does. */
+function TurnControls({
+  sheet,
+  setSheet,
+  fit,
+  setFit,
+  fitted,
+  rise,
+  setRise,
+  curl,
+  setCurl,
+  relaxFrom,
+  setRelaxFrom,
+  unroll,
+  setUnroll,
+}: {
+  sheet: Sheet;
+  setSheet: (s: Sheet) => void;
+  fit: boolean;
+  setFit: (b: boolean) => void;
+  fitted: { rise: number; curl: number } | null;
+  rise: number;
+  setRise: (n: number) => void;
+  curl: number;
+  setCurl: (n: number) => void;
+  relaxFrom: number;
+  setRelaxFrom: (n: number) => void;
+  unroll: boolean;
+  setUnroll: (b: boolean) => void;
+}) {
+  const isTurn = sheet === "turn";
+  const shownRise = fit && fitted ? fitted.rise : rise;
+  const shownCurl = fit && fitted ? fitted.curl : curl;
+  return (
+    <div className="controls">
+      <fieldset>
+        <legend>sheet (M49 §A)</legend>
+        <label>
+          <input type="radio" name="sheet" checked={sheet === "hinge"} onChange={() => setSheet("hinge")} />
+          hinge — M27, the shipped shape
+        </label>
+        <label>
+          <input type="radio" name="sheet" checked={sheet === "gutter"} onChange={() => setSheet("gutter")} />
+          hinge + gutter — the cone, root lifting late
+        </label>
+        <label>
+          <input type="radio" name="sheet" checked={isTurn} onChange={() => setSheet("turn")} />
+          turn — rotation about the spine
+        </label>
+        <label className={isTurn ? "dim" : ""}>
+          <input type="checkbox" checked={unroll} disabled={isTurn} onChange={(e) => setUnroll(e.currentTarget.checked)} />
+          past the spine: the roll turns up into it (hinge, gutter)
+        </label>
+      </fieldset>
+      <fieldset className={isTurn ? "" : "dim"}>
+        <legend>
+          <label>
+            <input type="checkbox" checked={fit} disabled={!isTurn} onChange={(e) => setFit(e.currentTarget.checked)} />
+            fit to this window (decision 4)
+          </label>
+        </legend>
+        <label className={`slider${!isTurn || fit ? " dim" : ""}`}>
+          rise <span className="value">{shownRise.toFixed(3)} ({Math.round(shownRise * W)}px)</span>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.005}
+            value={shownRise}
+            disabled={!isTurn || fit}
+            onChange={(e) => setRise(Number(e.currentTarget.value))}
+          />
+        </label>
+        <label className={`slider${isTurn ? "" : " dim"}`}>
+          curl {fit ? "(most that fits, up to)" : ""} <span className="value">{curl.toFixed(2)}× arc{fit && fitted ? ` → ${shownCurl.toFixed(2)}` : ""}</span>
+          <input
+            type="range"
+            min={0}
+            max={2}
+            step={0.01}
+            value={curl}
+            disabled={!isTurn}
+            onChange={(e) => setCurl(Number(e.currentTarget.value))}
+          />
+        </label>
+        <label className={`slider${isTurn ? "" : " dim"}`}>
+          curl lets go from <span className="value">{Math.round(relaxFrom * 180)}°</span>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={relaxFrom}
+            disabled={!isTurn}
+            onChange={(e) => setRelaxFrom(Number(e.currentTarget.value))}
+          />
+        </label>
+      </fieldset>
+    </div>
+  );
+}
+
+/** The gutter hinge's panel — see `DEFAULT_SHEET`. The sparkline-free
+ * readout of the profile: shut until `from`, open at `peak`, shut again by
+ * the landing. */
+function GutterControls({
+  angle,
+  setAngle,
+  zone,
+  setZone,
+  from,
+  setFrom,
+  peak,
+  setPeak,
+}: {
+  angle: number;
+  setAngle: (n: number) => void;
+  zone: number;
+  setZone: (n: number) => void;
+  from: number;
+  setFrom: (n: number) => void;
+  peak: number;
+  setPeak: (n: number) => void;
+}) {
+  const slider = (label: string, value: string, v: number, min: number, max: number, step: number, set: (n: number) => void) => (
+    <label className="slider">
+      {label} <span className="value">{value}</span>
+      <input type="range" min={min} max={max} step={step} value={v} onChange={(e) => set(Number(e.currentTarget.value))} />
+    </label>
+  );
+  return (
+    <div className="controls">
+      <fieldset>
+        <legend>gutter hinge</legend>
+        {slider("root angle", `${angle}°`, angle, 0, 70, 1, setAngle)}
+        {slider("bend strip", `${zone.toFixed(2)} × leaf (${Math.round(zone * W)}px)`, zone, 0.02, 0.6, 0.01, setZone)}
+        {slider("opens from", `${Math.round(from * 100)}%`, from, 0, 0.95, 0.01, setFrom)}
+        {slider("fully open at", `${Math.round(peak * 100)}%`, peak, 0.05, 0.99, 0.01, setPeak)}
+      </fieldset>
     </div>
   );
 }

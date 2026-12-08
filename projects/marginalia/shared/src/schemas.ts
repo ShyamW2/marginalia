@@ -715,6 +715,10 @@ export const SettingsSchema = z.object({
   vaultPath: z.string(),
   cursorStyle: CursorStyleSchema,
   cursorTrailEnabled: z.boolean(),
+  // M49 §B: the Desk's height in px, set by dragging its bottom edge. 0 =
+  // never set (the desk fits its books, as before M49). Per-machine because
+  // `data/` is, so each screen keeps its own.
+  deskHeight: z.number().int().nonnegative(),
   spreadMode: SpreadModeSchema,
   pageTransition: PageTransitionSchema,
   readerMargin: ReaderMarginSchema,
