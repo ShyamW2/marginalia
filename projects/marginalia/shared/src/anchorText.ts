@@ -3,7 +3,7 @@
  * (prefix+exact+suffix, then exact alone). No DOM involved, so it's shared
  * between the reader's client-side CFI-fallback anchoring
  * (web/src/reader/anchorResolution.ts) and the server's position-percent
- * resolver (server/src/annotations/position.ts) — one algorithm, not two
+ * resolver (core/src/annotations/position.ts) — one algorithm, not two
  * that could drift apart.
  */
 
@@ -14,7 +14,7 @@ export interface AnchorText {
 }
 
 /**
- * M19.5 posed-question anchors (server/src/digest/chapterAnchor.ts) are
+ * M19.5 posed-question anchors (core/src/digest/chapterAnchor.ts) are
  * never rendered from a live epub.js selection, so they have no real CFI —
  * this deliberately-unparseable placeholder marks that. It's safe for the
  * *mark-rendering* fallback (prefix+exact+suffix text search, this file +

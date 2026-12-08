@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { Highlight, Resource } from "@marginalia/shared";
 import { createDb } from "../db.js";
 import { resolveContext } from "./threads.js";
-import { setReadingPosition } from "../library/store.js";
-import { putChapterDigest, putBookDigest } from "../digest/store.js";
-import { putThematicDigest, putBrief, hashBrief } from "../digest/thematicStore.js";
-import { replaceBookThemes, resolveCanonicalThemes } from "../digest/canonicalThemes.js";
-import { setContextLadderDepth } from "../digest/ladder.js";
-import { setLookahead } from "../digest/lookahead.js";
-import type { LLMProvider } from "../llm/provider.js";
+import { setReadingPosition } from "@marginalia/core/library/store.js";
+import { putChapterDigest, putBookDigest } from "@marginalia/core/digest/store.js";
+import { putThematicDigest, putBrief, hashBrief } from "@marginalia/core/digest/thematicStore.js";
+import { replaceBookThemes, resolveCanonicalThemes } from "@marginalia/core/digest/canonicalThemes.js";
+import { setContextLadderDepth } from "@marginalia/core/digest/ladder.js";
+import { setLookahead } from "@marginalia/core/digest/lookahead.js";
+import type { LLMProvider } from "@marginalia/core/llm/provider.js";
 
 function makeResource(overrides: Partial<Resource> = {}): Resource {
   return {

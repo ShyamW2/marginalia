@@ -20,10 +20,10 @@ import { getDb } from "../db.js";
 import {
   getResourceTextSections,
   listResourceSummaries,
-} from "../library/store.js";
-import { getRoleProfileRaw } from "../settings/providers.js";
-import { listThematicDigests } from "../digest/thematicStore.js";
-import { locateQuoteAnchor, chapterStartAnchor } from "../digest/chapterAnchor.js";
+} from "@marginalia/core/library/store.js";
+import { getRoleProfileRaw } from "@marginalia/core/settings/providers.js";
+import { listThematicDigests } from "@marginalia/core/digest/thematicStore.js";
+import { locateQuoteAnchor, chapterStartAnchor } from "@marginalia/core/digest/chapterAnchor.js";
 import { contextTokensForModel } from "../llm/anthropic.js";
 
 // Mirrors thematicBuild.ts's budget arithmetic. Duplicated deliberately —

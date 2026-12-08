@@ -16,9 +16,9 @@
  * still unanchored.
  */
 import { getDb } from "../db.js";
-import { getResourceTextSections, listResourceSummaries } from "../library/store.js";
-import { listHighlightsMissingOffset, setHighlightOffset } from "../annotations/highlights.js";
-import { buildSectionOffsetIndex, locateAnchor } from "../annotations/sectionOffsets.js";
+import { getResourceTextSections, listResourceSummaries } from "@marginalia/core/library/store.js";
+import { listHighlightsMissingOffset, setHighlightOffset } from "@marginalia/core/annotations/highlights.js";
+import { buildSectionOffsetIndex, locateAnchor } from "@marginalia/core/annotations/sectionOffsets.js";
 
 function main(): void {
   const db = getDb();

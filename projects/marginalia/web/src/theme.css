@@ -86,7 +86,7 @@
 
   /*
    * Theme ramp (M24.5, "themes worth colouring"). One hue per book-level
-   * theme (server/src/digest/canonicalThemes.ts's `colorIndex`, 0-7), same
+   * theme (core/src/digest/canonicalThemes.ts's `colorIndex`, 0-7), same
    * "shared reference hue in both app themes" pattern as the four kind
    * colours above — never redefined under [data-theme="ink"]. Deliberately
    * its own ramp rather than reusing the kind hues: a theme is not a kind,

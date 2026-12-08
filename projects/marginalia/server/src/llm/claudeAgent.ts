@@ -7,7 +7,7 @@ import {
   type LLMStreamRequest,
   type PlanLimits,
   type ReportedUsage,
-} from "./provider.js";
+} from "@marginalia/core/llm/provider.js";
 
 /**
  * Claude subscription provider (decisions.md 2026-07-17 / 2026-07-19): routes

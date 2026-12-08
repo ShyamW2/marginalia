@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { segmentSentences } from "./segment.js";
-import { extractEpub } from "../library/epub.js";
+import { extractEpub } from "@marginalia/core/library/epub.js";
 import { WORKSPACE_ROOT } from "../paths.js";
 
 /** Every sentence's own invariant, checked everywhere: the offset round

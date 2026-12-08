@@ -1,0 +1,20 @@
+{
+  // IPAD.md §3.1: core/ runs on Node *and* in a Web Worker, so it compiles
+  // against the Worker's globals and never against Node's. `types: []` is the
+  // seam. If a build error here says `Buffer`, `process` or "node:fs" is
+  // unknown, the error is the seam doing its job — do not add "node" to fix it
+  // (platform/noNodeTypes.ts fails the build if it ever leaks back in).
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022", "WebWorker", "WebWorker.AsyncIterable"],
+    "types": [],
+    "composite": true
+  },
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts"],
+  "references": [{ "path": "../shared" }]
+}

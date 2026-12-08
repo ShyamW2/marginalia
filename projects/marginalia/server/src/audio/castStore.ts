@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type Database from "better-sqlite3";
+import type { Db } from "@marginalia/core/platform/db.js";
 import type { CastAgeHint, CastCharacterGender } from "@marginalia/shared";
 
 export interface BookCastMemberRow {
@@ -44,7 +44,7 @@ function fromRow(row: RawRow): BookCastMemberRow {
 }
 
 /** The full cast for a resource, in scan/appearance order. */
-export function listBookCast(db: Database.Database, resourceId: string): BookCastMemberRow[] {
+export function listBookCast(db: Db, resourceId: string): BookCastMemberRow[] {
   const rows = db
     .prepare("SELECT * FROM book_cast WHERE resource_id = ? ORDER BY sort_order")
     .all(resourceId) as RawRow[];
@@ -59,7 +59,7 @@ export function listBookCast(db: Database.Database, resourceId: string): BookCas
  * that into a 404.
  */
 export function updateCastVoice(
-  db: Database.Database,
+  db: Db,
   castId: string,
   voiceId: string,
 ): BookCastMemberRow | null {
@@ -96,7 +96,7 @@ export interface CastScanCharacter {
  * function itself never leaves a partial cast if it throws partway.
  */
 export function saveCastScan(
-  db: Database.Database,
+  db: Db,
   resourceId: string,
   characters: CastScanCharacter[],
 ): void {

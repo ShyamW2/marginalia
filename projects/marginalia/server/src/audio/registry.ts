@@ -1,5 +1,5 @@
-import type Database from "better-sqlite3";
-import { getRawSettings } from "../settings/store.js";
+import type { Db } from "@marginalia/core/platform/db.js";
+import { getRawSettings } from "@marginalia/core/settings/store.js";
 import { KokoroEngine } from "./kokoro.js";
 import type { TTSEngine } from "./engine.js";
 
@@ -12,7 +12,7 @@ import type { TTSEngine } from "./engine.js";
  * narrator voice) — "works with zero setup" — so this never returns null;
  * a broken engine surfaces as a `TTSError` when actually called, not here.
  */
-export function getEngine(db: Database.Database): TTSEngine {
+export function getEngine(db: Db): TTSEngine {
   const { ttsEngine, ttsModelPath } = getRawSettings(db);
   // Only one implementation exists yet; the switch is written out anyway so
   // a second engine (AUDIO.md: "a GPU engine is a later implementation

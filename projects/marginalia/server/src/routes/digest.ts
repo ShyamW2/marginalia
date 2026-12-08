@@ -16,23 +16,23 @@ import {
   type ThematicStatus,
 } from "@marginalia/shared";
 import { getDb } from "../db.js";
-import { getReadingPosition, getResourceById, getResourceTextSections } from "../library/store.js";
-import { getProvider, LLMError } from "../llm/provider.js";
-import { sectionLabel, sectionRangeUiLabel } from "../llm/context.js";
-import { getRawSettings } from "../settings/store.js";
-import { estimateDigestRun, refreshBookDigestSnapshotInBackground, runDigest } from "../digest/build.js";
-import { runThematicDigest } from "../digest/thematicBuild.js";
-import { runThemeTagging } from "../digest/themeTagging.js";
-import { runThemeDistillation } from "../digest/themeDistillation.js";
-import { listBookThemes } from "../digest/canonicalThemes.js";
-import { chapterStartAnchor, locateQuoteAnchor } from "../digest/chapterAnchor.js";
-import { writeDigestMarkdown, renderDigestMarkdown } from "../digest/markdown.js";
+import { getReadingPosition, getResourceById, getResourceTextSections } from "@marginalia/core/library/store.js";
+import { getProvider, LLMError } from "@marginalia/core/llm/provider.js";
+import { sectionLabel, sectionRangeUiLabel } from "@marginalia/core/llm/context.js";
+import { getRawSettings } from "@marginalia/core/settings/store.js";
+import { estimateDigestRun, refreshBookDigestSnapshotInBackground, runDigest } from "@marginalia/core/digest/build.js";
+import { runThematicDigest } from "@marginalia/core/digest/thematicBuild.js";
+import { runThemeTagging } from "@marginalia/core/digest/themeTagging.js";
+import { runThemeDistillation } from "@marginalia/core/digest/themeDistillation.js";
+import { listBookThemes } from "@marginalia/core/digest/canonicalThemes.js";
+import { chapterStartAnchor, locateQuoteAnchor } from "@marginalia/core/digest/chapterAnchor.js";
+import { writeDigestMarkdown, renderDigestMarkdown } from "@marginalia/core/digest/markdown.js";
 import {
   getBookDigest,
   getBookDigestSnapshot,
   getDigestRun,
   listChapterDigests,
-} from "../digest/store.js";
+} from "@marginalia/core/digest/store.js";
 import {
   getBrief,
   getThematicRun,
@@ -40,24 +40,24 @@ import {
   isThematicStale,
   listThematicDigests,
   putBrief,
-} from "../digest/thematicStore.js";
+} from "@marginalia/core/digest/thematicStore.js";
 import {
   getStoredContextLadderDepth,
   resolveContextLadderDepth,
   setContextLadderDepth,
-} from "../digest/ladder.js";
-import { getLookahead, setLookahead } from "../digest/lookahead.js";
-import { getShowThematicQuotes, setShowThematicQuotes } from "../digest/thematicQuoteVisibility.js";
-import { isChapterVisible } from "../digest/visibility.js";
-import { createHighlight, findHighlightByExact, type AnchorSource } from "../annotations/highlights.js";
+} from "@marginalia/core/digest/ladder.js";
+import { getLookahead, setLookahead } from "@marginalia/core/digest/lookahead.js";
+import { getShowThematicQuotes, setShowThematicQuotes } from "@marginalia/core/digest/thematicQuoteVisibility.js";
+import { isChapterVisible } from "@marginalia/core/digest/visibility.js";
+import { createHighlight, findHighlightByExact, type AnchorSource } from "@marginalia/core/annotations/highlights.js";
 import {
   getChapterQuestion,
   listChapterQuestions,
   seedChapterQuestionIfAbsent,
   setChapterQuestionNote,
   upsertChapterQuestion,
-} from "../digest/chapterQuestions.js";
-import { startJob } from "../jobs/registry.js";
+} from "@marginalia/core/digest/chapterQuestions.js";
+import { startJob } from "@marginalia/core/jobs/registry.js";
 
 export const digestRouter: Router = Router();
 
@@ -302,7 +302,7 @@ digestRouter.post("/:id/digest", async (req, res) => {
         await runDigest(db, provider, resource, sections, spineStart, spineEnd, signal, (current, total, message) =>
           reportProgress({ current, total, message }),
         );
-        writeDigestMarkdown(db, resource);
+        await writeDigestMarkdown(db, resource);
       } catch (err) {
         if (err instanceof LLMError) {
           // eslint-disable-next-line no-console

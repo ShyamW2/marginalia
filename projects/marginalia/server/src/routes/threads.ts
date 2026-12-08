@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import type Database from "better-sqlite3";
+import type { Db } from "@marginalia/core/platform/db.js";
 import {
   AddThreadAnchorBodySchema,
   CreateThreadBodySchema,
@@ -7,12 +7,12 @@ import {
 } from "@marginalia/shared";
 import type { ContextLadderDepth, ContextUsage, Highlight, Resource } from "@marginalia/shared";
 import { getDb } from "../db.js";
-import { getHighlightById, listHighlightsForThread } from "../annotations/highlights.js";
+import { getHighlightById, listHighlightsForThread } from "@marginalia/core/annotations/highlights.js";
 import {
   getReadingPosition,
   getResourceById,
   getResourceTextSections,
-} from "../library/store.js";
+} from "@marginalia/core/library/store.js";
 import {
   addThreadAnchor,
   createMessage,
@@ -21,16 +21,16 @@ import {
   getThreadById,
   getThreadWithMessages,
   listMessagesForThread,
-} from "../annotations/threads.js";
-import { getProvider, LLMError, type ContextBlock, type LLMErrorCode, type LLMProvider } from "../llm/provider.js";
-import { buildContext, buildDigestContext, buildOffContext, WINDOWED_CONTEXT_NOTE } from "../llm/context.js";
-import { buildMessageProvenance, computeContextUsage, linkUsageToMessage, type UsageLedgerRow } from "../llm/usage.js";
-import { getBookDigest } from "../digest/store.js";
-import { resolveContextLadderDepth } from "../digest/ladder.js";
-import { getBrief, hashBrief } from "../digest/thematicStore.js";
-import { getLookahead } from "../digest/lookahead.js";
-import { isChapterVisible, visibleChapterDigests, visibleThematicDigests } from "../digest/visibility.js";
-import { selectThematicChapters } from "../digest/thematicSelection.js";
+} from "@marginalia/core/annotations/threads.js";
+import { getProvider, LLMError, type ContextBlock, type LLMErrorCode, type LLMProvider } from "@marginalia/core/llm/provider.js";
+import { buildContext, buildDigestContext, buildOffContext, WINDOWED_CONTEXT_NOTE } from "@marginalia/core/llm/context.js";
+import { buildMessageProvenance, computeContextUsage, linkUsageToMessage, type UsageLedgerRow } from "@marginalia/core/llm/usage.js";
+import { getBookDigest } from "@marginalia/core/digest/store.js";
+import { resolveContextLadderDepth } from "@marginalia/core/digest/ladder.js";
+import { getBrief, hashBrief } from "@marginalia/core/digest/thematicStore.js";
+import { getLookahead } from "@marginalia/core/digest/lookahead.js";
+import { isChapterVisible, visibleChapterDigests, visibleThematicDigests } from "@marginalia/core/digest/visibility.js";
+import { selectThematicChapters } from "@marginalia/core/digest/thematicSelection.js";
 
 export const threadsRouter: Router = Router();
 
@@ -60,7 +60,7 @@ export interface ResolvedContext {
  * need to know which one ran — only the "answer transparency" record does.
  */
 export function resolveContext(
-  db: Database.Database,
+  db: Db,
   provider: LLMProvider,
   resource: Resource,
   highlight: Highlight,
@@ -196,7 +196,7 @@ const ERROR_MESSAGES: Record<LLMErrorCode, string> = {
  * (which Retry would otherwise duplicate on re-post).
  */
 function persistExchange(
-  db: Database.Database,
+  db: Db,
   threadId: string,
   userContent: string,
   assistantContent: string,

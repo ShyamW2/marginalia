@@ -1,10 +1,10 @@
 import { Router } from "express";
 import { UpdateNotepadBodySchema } from "@marginalia/shared";
 import { getDb } from "../db.js";
-import { getNotepad, updateNotepadContent } from "../notepad/store.js";
-import { getProvider, LLMError, type LLMErrorCode } from "../llm/provider.js";
-import { getRawSettings } from "../settings/store.js";
-import { publishNotepad } from "../vault/compiler.js";
+import { getNotepad, updateNotepadContent } from "@marginalia/core/notepad/store.js";
+import { getProvider, LLMError, type LLMErrorCode } from "@marginalia/core/llm/provider.js";
+import { getRawSettings } from "@marginalia/core/settings/store.js";
+import { publishNotepad } from "@marginalia/core/vault/compiler.js";
 
 export const notepadRouter: Router = Router();
 

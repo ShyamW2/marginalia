@@ -1,0 +1,34 @@
+{
+  "name": "@marginalia/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": {
+      "marginalia-source": "./src/*",
+      "types": "./dist/*",
+      "default": "./dist/*"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b && tsc -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@marginalia/shared": "workspace:*",
+    "fflate": "^0.8.2",
+    "htmlparser2": "^9.1.0",
+    "pdfjs-dist": "^6.3.289",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/adm-zip": "^0.5.5",
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.10.2",
+    "@types/pdfkit": "^0.17.6",
+    "adm-zip": "^0.5.16",
+    "pdfkit": "^0.20.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

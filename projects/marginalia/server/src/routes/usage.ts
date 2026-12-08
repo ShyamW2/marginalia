@@ -6,11 +6,11 @@ import {
   getLastUsageForRole,
   getUsageBreakdownSince,
   getUsageTotalsSince,
-} from "../llm/usage.js";
-import { getProviderRoles } from "../settings/providers.js";
+} from "@marginalia/core/llm/usage.js";
+import { getProviderRoles } from "@marginalia/core/settings/providers.js";
 import { AnthropicProvider } from "../llm/anthropic.js";
 import { ClaudeAgentProvider } from "../llm/claudeAgent.js";
-import { OpenAICompatProvider } from "../llm/openaiCompat.js";
+import { OpenAICompatProvider } from "@marginalia/core/llm/openaiCompat.js";
 
 export const usageRouter: Router = Router();
 

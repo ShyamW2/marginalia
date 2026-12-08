@@ -39,7 +39,7 @@ export const KIND_ORDER: HighlightKind[] = ["rose", "sage", "honey", "slate"];
  * would. A *separate* set of 8 hues, not the same hues re-saturated: hue
  * separation was solved fresh against these four phosphor kind hues
  * (351°/150°/42°/258°, not the paper ramp's 0°/100°/39°/273° obstacles).
- * `colorIndex` (server/src/digest/canonicalThemes.ts) indexes this the
+ * `colorIndex` (core/src/digest/canonicalThemes.ts) indexes this the
  * same way it indexes `--theme-ramp-*` — same identity, two renderings,
  * exactly like kind colours already work.
  * M30 B: re-solved after slate's move to 258° (was 200°) invalidated the

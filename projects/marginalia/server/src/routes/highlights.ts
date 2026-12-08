@@ -19,11 +19,11 @@ import {
   setHighlightNote,
   setHighlightPanelOffset,
   setHighlightPanelSize,
-} from "../annotations/highlights.js";
-import { getOrCreateThread, getThreadSummary } from "../annotations/threads.js";
-import { defineHighlight, deepenDefinition } from "../dictionary/define.js";
-import { listTagsForHighlight, setTagsForHighlight } from "../annotations/tags.js";
-import { getResourceById, getResourceTextSection } from "../library/store.js";
+} from "@marginalia/core/annotations/highlights.js";
+import { getOrCreateThread, getThreadSummary } from "@marginalia/core/annotations/threads.js";
+import { defineHighlight, deepenDefinition } from "@marginalia/core/dictionary/define.js";
+import { listTagsForHighlight, setTagsForHighlight } from "@marginalia/core/annotations/tags.js";
+import { getResourceById, getResourceTextSection } from "@marginalia/core/library/store.js";
 
 export const highlightsRouter: Router = Router();
 

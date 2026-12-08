@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import BetterSqlite3 from "better-sqlite3";
 import { createDb } from "./db.js";
-import { MIGRATIONS } from "./migrations.js";
+import { MIGRATIONS } from "@marginalia/core/migrations.js";
 
 function tmpDbPath(label: string): string {
   return path.join(

@@ -17,12 +17,12 @@ import {
   setProviderRole,
   setRoleMaxResponseTokens,
   updateProviderProfile,
-} from "../settings/providers.js";
+} from "@marginalia/core/settings/providers.js";
 import { AnthropicProvider } from "../llm/anthropic.js";
 import { ClaudeAgentProvider } from "../llm/claudeAgent.js";
 import { CodexCliProvider } from "../llm/codexCli.js";
-import { OpenAICompatProvider } from "../llm/openaiCompat.js";
-import { LLMError, type LLMProvider } from "../llm/provider.js";
+import { OpenAICompatProvider } from "@marginalia/core/llm/openaiCompat.js";
+import { LLMError, type LLMProvider } from "@marginalia/core/llm/provider.js";
 
 export const providerProfilesRouter: Router = Router();
 

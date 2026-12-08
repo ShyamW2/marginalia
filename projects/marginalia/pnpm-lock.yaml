@@ -18,6 +18,49 @@ importers:
         specifier: ^5.7.2
         version: 5.9.3
 
+  core:
+    dependencies:
+      '@marginalia/shared':
+        specifier: workspace:*
+        version: link:../shared
+      fflate:
+        specifier: ^0.8.2
+        version: 0.8.3
+      htmlparser2:
+        specifier: ^9.1.0
+        version: 9.1.0
+      pdfjs-dist:
+        specifier: ^6.3.289
+        version: 6.3.289
+      zod:
+        specifier: ^3.24.1
+        version: 3.25.76
+    devDependencies:
+      '@types/adm-zip':
+        specifier: ^0.5.5
+        version: 0.5.8
+      '@types/better-sqlite3':
+        specifier: ^7.6.12
+        version: 7.6.13
+      '@types/node':
+        specifier: ^22.10.2
+        version: 22.20.1
+      '@types/pdfkit':
+        specifier: ^0.17.6
+        version: 0.17.6
+      adm-zip:
+        specifier: ^0.5.16
+        version: 0.5.18
+      pdfkit:
+        specifier: ^0.20.2
+        version: 0.20.2
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.1)(jsdom@25.0.1)
+
   electron:
     devDependencies:
       '@electron/rebuild':
@@ -50,33 +93,27 @@ importers:
       '@huggingface/transformers':
         specifier: 3.8.1
         version: 3.8.1
+      '@marginalia/core':
+        specifier: workspace:*
+        version: link:../core
       '@marginalia/shared':
         specifier: workspace:*
         version: link:../shared
       '@napi-rs/canvas':
         specifier: ^1.0.8
         version: 1.0.8
-      adm-zip:
-        specifier: ^0.5.16
-        version: 0.5.18
       better-sqlite3:
         specifier: ^12.4.1
         version: 12.11.1
       express:
         specifier: ^5.0.1
         version: 5.2.1
-      htmlparser2:
-        specifier: ^9.1.0
-        version: 9.1.0
       kokoro-js:
         specifier: ^1.2.1
         version: 1.2.1
       multer:
         specifier: ^2.2.0
         version: 2.2.0
-      pdfjs-dist:
-        specifier: ^6.3.289
-        version: 6.3.289
       wordnet-db:
         specifier: 3.1.14
         version: 3.1.14
@@ -84,9 +121,6 @@ importers:
         specifier: ^3.24.1
         version: 3.25.76
     devDependencies:
-      '@types/adm-zip':
-        specifier: ^0.5.5
-        version: 0.5.8
       '@types/better-sqlite3':
         specifier: ^7.6.12
         version: 7.6.13
@@ -99,12 +133,6 @@ importers:
       '@types/node':
         specifier: ^22.10.2
         version: 22.20.1
-      '@types/pdfkit':
-        specifier: ^0.17.6
-        version: 0.17.6
-      pdfkit:
-        specifier: ^0.20.2
-        version: 0.20.2
       tsx:
         specifier: ^4.19.2
         version: 4.23.0

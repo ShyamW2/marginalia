@@ -93,7 +93,7 @@ function useRaisedPad(anchorRef: RefObject<HTMLElement>, padRef: RefObject<HTMLE
  * The desk's scratch pad (DESIGN.md "The notepad"): a single freeform
  * markdown note, autosaved, published through the same vault-compiler path
  * as thread notes into `Notes/Desk Notepad.md` — regenerate-in-place,
- * concept-linked, no-op when unchanged (server/src/notepad/store.ts).
+ * concept-linked, no-op when unchanged (core/src/notepad/store.ts).
  */
 export function Notepad({ onToast, show3D = false, anchorRef, bindingRef, textareaRef }: NotepadProps) {
   const ownAnchorRef = useRef<HTMLDivElement>(null);

@@ -1103,7 +1103,7 @@ export type ScanChapter = z.infer<typeof ScanChapterSchema>;
  * One highlight rendered as a heat band. `positionPercent` is null when the
  * server-side prefix+exact+suffix search can't locate the passage anymore
  * (SPEC anchoring rule's "unanchored" outcome, computed without epub.js —
- * see server/src/annotations/position.ts) — the scan simply omits that band
+ * see core/src/annotations/position.ts) — the scan simply omits that band
  * rather than guessing a position.
  */
 export const ScanHighlightSchema = z.object({
@@ -1114,7 +1114,7 @@ export const ScanHighlightSchema = z.object({
   tags: z.array(z.string()),
   // M19.5 "the semantic scan: two layers" (decisions.md 2026-07-29 later):
   // the Mine layer's theme signal, from the extract pass in
-  // server/src/digest/themeTagging.ts — a *model proposal* filtered to the
+  // core/src/digest/themeTagging.ts — a *model proposal* filtered to the
   // book's fixed theme vocabulary, kept in its own table/field from the
   // reader-authored `tags` above, never merged with them.
   themes: z.array(z.string()),

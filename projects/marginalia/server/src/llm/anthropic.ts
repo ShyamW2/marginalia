@@ -6,7 +6,7 @@ import {
   type LLMProvider,
   type LLMStreamRequest,
   type ReportedUsage,
-} from "./provider.js";
+} from "@marginalia/core/llm/provider.js";
 
 // M16 "max response length": THREAD_MAX_TOKENS became a persisted setting
 // (default unchanged, decisions.md 2026-07-28) — but only for the thread

@@ -5,9 +5,9 @@
  *   pnpm --filter server ask <resourceId> "<question>"
  */
 import { getDb } from "../db.js";
-import { getResourceById, getResourceTextSections } from "../library/store.js";
-import { getProvider, LLMError } from "../llm/provider.js";
-import { buildContext } from "../llm/context.js";
+import { getResourceById, getResourceTextSections } from "@marginalia/core/library/store.js";
+import { getProvider, LLMError } from "@marginalia/core/llm/provider.js";
+import { buildContext } from "@marginalia/core/llm/context.js";
 
 async function main() {
   const [resourceId, question] = process.argv.slice(2);

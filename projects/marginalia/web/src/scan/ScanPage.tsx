@@ -98,7 +98,7 @@ interface ScanPageProps {
 /**
  * The Scan (M9, DESIGN.md Room 3): the book laid flat as data. Loads
  * without touching epub.js — every position is server-computed
- * (server/src/annotations/scan.ts) from the same anchoring rule the reader
+ * (core/src/annotations/scan.ts) from the same anchoring rule the reader
  * uses, so the strip renders instantly even for a book that's never been
  * opened this session.
  */

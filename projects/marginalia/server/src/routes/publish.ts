@@ -1,9 +1,9 @@
 import { Router } from "express";
 import { getDb } from "../db.js";
-import { getResourceById } from "../library/store.js";
-import { getProvider, LLMError, type LLMErrorCode } from "../llm/provider.js";
-import { getRawSettings } from "../settings/store.js";
-import { publishResource } from "../vault/compiler.js";
+import { getResourceById } from "@marginalia/core/library/store.js";
+import { getProvider, LLMError, type LLMErrorCode } from "@marginalia/core/llm/provider.js";
+import { getRawSettings } from "@marginalia/core/settings/store.js";
+import { publishResource } from "@marginalia/core/vault/compiler.js";
 
 export const publishRouter: Router = Router();
 

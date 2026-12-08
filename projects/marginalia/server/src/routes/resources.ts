@@ -8,16 +8,15 @@ import {
   UpdateShelfStateBodySchema,
 } from "@marginalia/shared";
 import { getDb } from "../db.js";
-import { importEpub } from "../library/importResource.js";
+import { importEpub } from "@marginalia/core/library/importResource.js";
 import {
   ensureReflowEpubPath,
-  hashPdfFile,
   importPdf,
   PdfInvalidError,
   PdfPasswordError,
   reflowEpubPath,
-} from "../library/importPdf.js";
-import { extractCoverImage, guessImageMimeType } from "../library/epub.js";
+} from "@marginalia/core/library/importPdf.js";
+import { extractCoverImage, guessImageMimeType } from "@marginalia/core/library/epub.js";
 import {
   deleteResource,
   getPdfPageSections,
@@ -31,16 +30,17 @@ import {
   setResourceKind,
   setResourceLocations,
   setShelfState,
-} from "../library/store.js";
-import { listHighlightsWithThreadsForResource } from "../annotations/highlights.js";
-import { isReaderOrigin } from "../annotations/highlightOrigin.js";
-import { buildScanData } from "../annotations/scan.js";
-import { searchResource } from "../annotations/search.js";
+} from "@marginalia/core/library/store.js";
+import { listHighlightsWithThreadsForResource } from "@marginalia/core/annotations/highlights.js";
+import { isReaderOrigin } from "@marginalia/core/annotations/highlightOrigin.js";
+import { buildScanData } from "@marginalia/core/annotations/scan.js";
+import { searchResource } from "@marginalia/core/annotations/search.js";
 import { deleteResourceAudioCache } from "../audio/render.js";
-import { digestMarkdownPath } from "../digest/markdown.js";
-import { getShowThematicQuotes } from "../digest/thematicQuoteVisibility.js";
-import { startJob } from "../jobs/registry.js";
+import { digestMarkdownPath } from "@marginalia/core/digest/markdown.js";
+import { getShowThematicQuotes } from "@marginalia/core/digest/thematicQuoteVisibility.js";
+import { startJob } from "@marginalia/core/jobs/registry.js";
 import { UPLOADS_DIR } from "../paths.js";
+import { hashPdfFile } from "../hashPdfFile.js";
 
 // M46 (DESKTOP.md §4.3): a 200MB import used to land as a single in-memory
 // `Buffer` on `req.file`, spiking RSS by its full size inside the same
@@ -80,7 +80,7 @@ resourcesRouter.post("/", upload.single("file"), async (req, res) => {
   if (name.endsWith(".epub")) {
     try {
       const buffer = fs.readFileSync(uploadPath);
-      const resource = importEpub(getDb(), buffer);
+      const resource = await importEpub(getDb(), buffer);
       res.status(200).json(resource);
     } catch (err) {
       res.status(422).json({
@@ -265,7 +265,7 @@ resourcesRouter.get("/:id/cover", (req, res) => {
     return;
   }
 
-  const data = extractCoverImage(filePath, coverHref);
+  const data = extractCoverImage(fs.readFileSync(filePath), coverHref);
   if (!data) {
     res.status(404).json({ error: "no_cover" });
     return;
@@ -275,7 +275,9 @@ resourcesRouter.get("/:id/cover", (req, res) => {
   // cover bytes never change, so caching aggressively is safe.
   res.set("Cache-Control", "public, max-age=31536000, immutable");
   res.type(guessImageMimeType(coverHref));
-  res.send(data);
+  // A Buffer view of the same bytes: Express would serialize a bare
+  // Uint8Array as JSON.
+  res.send(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
 });
 
 resourcesRouter.get("/:id/position", (req, res) => {

@@ -10,7 +10,7 @@ import {
   type LLMProvider,
   type LLMStreamRequest,
   type ReportedUsage,
-} from "./provider.js";
+} from "@marginalia/core/llm/provider.js";
 import { renderTranscript } from "./claudeAgent.js";
 import { resolveCliBin } from "./cliPath.js";
 

@@ -36,7 +36,8 @@
 // rather than left to chance:
 //   1. `wordnet-db`'s dataset is opened via `fs.open` on a path string
 //      (`wordnet.ts`), never `require`d as code, so nft cannot see it. Every
-//      *direct* dependency of `@marginalia/server` is force-copied wholesale
+//      *direct* dependency of `@marginalia/server` and `@marginalia/core` is
+//      force-copied wholesale
 //      as a second pass, which covers this (and is cheap insurance against
 //      any other data-only direct dependency down the line).
 //   2. Native platform binaries reached through a runtime
@@ -156,9 +157,9 @@ function copyOne(relPath) {
  * resolves to need to land in the stage tree, at their own original
  * positions relative to `PROJECT_ROOT`, exactly as nft's own entries do.
  */
-function copyWholePackage(name) {
-  const link = path.join(PROJECT_ROOT, "server", "node_modules", name);
-  if (!fs.existsSync(link)) fail(`server/node_modules/${name} not found — run "pnpm install" first.`);
+function copyWholePackage(owner, name) {
+  const link = path.join(PROJECT_ROOT, owner, "node_modules", name);
+  if (!fs.existsSync(link)) fail(`${owner}/node_modules/${name} not found — run "pnpm install" first.`);
 
   // Merge, not skip-if-present: nft may have already placed some of this
   // package's files (following a static require it could see) while missing
@@ -166,7 +167,16 @@ function copyWholePackage(name) {
   // copyPreservingSymlinks branches below are idempotent over that partial
   // state (see its own doc comment).
   const real = fs.realpathSync(link);
-  copyPreservingSymlinks(real, path.join(STAGE_ROOT, path.relative(PROJECT_ROOT, real)));
+  const staged = path.join(STAGE_ROOT, path.relative(PROJECT_ROOT, real));
+  if (name === "@marginalia/core") {
+    // A workspace package's directory is its checkout: sources, tests and
+    // dev-dependency links that would dangle once packaged. Ship what runs.
+    for (const part of ["package.json", "dist"]) {
+      copyPreservingSymlinks(path.join(real, part), path.join(staged, part));
+    }
+  } else {
+    copyPreservingSymlinks(real, staged);
+  }
 
   if (fs.lstatSync(link).isSymbolicLink()) {
     const stagedLink = path.join(STAGE_ROOT, path.relative(PROJECT_ROOT, link));
@@ -328,8 +338,12 @@ async function main() {
   console.log(`[stage] nft traced ${fileList.size} files (${warnings.size} warnings — expected for optional/platform probes)`);
   for (const rel of fileList) copyOne(rel);
 
-  const serverPkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "server", "package.json"), "utf8"));
-  for (const dep of Object.keys(serverPkg.dependencies ?? {})) copyWholePackage(dep);
+  // `core/` holds the server's logic and declares its own dependencies, so
+  // both packages' direct dependencies get the whole-package pass.
+  for (const owner of ["server", "core"]) {
+    const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, owner, "package.json"), "utf8"));
+    for (const dep of Object.keys(pkg.dependencies ?? {})) copyWholePackage(owner, dep);
+  }
   fs.cpSync(path.join(PROJECT_ROOT, "server", "package.json"), path.join(STAGE_ROOT, "server", "package.json"));
 
   fs.cpSync(path.join(PROJECT_ROOT, "web", "dist"), path.join(STAGE_ROOT, "web", "dist"), {

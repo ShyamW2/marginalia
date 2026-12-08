@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { LLMExtractRequest, LLMProvider } from "../llm/provider.js";
-import { LLMError } from "../llm/provider.js";
+import type { LLMExtractRequest, LLMProvider } from "@marginalia/core/llm/provider.js";
+import { LLMError } from "@marginalia/core/llm/provider.js";
 import type { BookCastMemberRow } from "./castStore.js";
 import type { Sentence } from "./segment.js";
 import { assignSentenceVoices, locateAttributionSpans, resolveSectionVoices, type AttributionSpan } from "./attribution.js";

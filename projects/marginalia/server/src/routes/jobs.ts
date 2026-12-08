@@ -1,6 +1,6 @@
 import { Router } from "express";
 import type { Job } from "@marginalia/shared";
-import { cancelJob, getJob, listJobs, subscribeAllJobs, subscribeJob } from "../jobs/registry.js";
+import { cancelJob, getJob, listJobs, subscribeAllJobs, subscribeJob } from "@marginalia/core/jobs/registry.js";
 
 export const jobsRouter: Router = Router();
 

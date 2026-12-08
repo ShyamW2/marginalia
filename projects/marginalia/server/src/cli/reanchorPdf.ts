@@ -19,9 +19,9 @@
  * calls this; a reader must never trigger a silent re-extraction.
  */
 import { getDb } from "../db.js";
-import { getResourceById, getResourceTextSections } from "../library/store.js";
-import { listHighlightsForResource, reanchorHighlightToResource } from "../annotations/highlights.js";
-import { buildSectionOffsetIndex, locateAnchor } from "../annotations/sectionOffsets.js";
+import { getResourceById, getResourceTextSections } from "@marginalia/core/library/store.js";
+import { listHighlightsForResource, reanchorHighlightToResource } from "@marginalia/core/annotations/highlights.js";
+import { buildSectionOffsetIndex, locateAnchor } from "@marginalia/core/annotations/sectionOffsets.js";
 
 function main(): void {
   const [oldId, newId] = process.argv.slice(2);

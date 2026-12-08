@@ -1,6 +1,6 @@
 // extract() requires zod/v4 schema instances — see llm/provider.ts's comment.
 import { z } from "zod/v4";
-import type { LLMProvider } from "../llm/provider.js";
+import type { LLMProvider } from "@marginalia/core/llm/provider.js";
 import type { BookCastMemberRow } from "./castStore.js";
 import type { Sentence } from "./segment.js";
 

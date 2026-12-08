@@ -12,8 +12,8 @@ import {
   type AudioState,
 } from "@marginalia/shared";
 import { getDb } from "../db.js";
-import { getResourceById, getResourceTextSections } from "../library/store.js";
-import { getRawSettings } from "../settings/store.js";
+import { getResourceById, getResourceTextSections } from "@marginalia/core/library/store.js";
+import { getRawSettings } from "@marginalia/core/settings/store.js";
 import { getEngine } from "../audio/registry.js";
 import { TTSError } from "../audio/engine.js";
 import { getAudioState, markCastScanned, updateAudioState } from "../audio/state.js";
@@ -32,11 +32,11 @@ import {
   renderSection,
 } from "../audio/render.js";
 import { segmentSentences } from "../audio/segment.js";
-import { cancelJob, getJob, startJob } from "../jobs/registry.js";
-import { getProvider } from "../llm/provider.js";
-import { sectionRangeUiLabel, sectionUiLabel } from "../llm/context.js";
-import { runDigest } from "../digest/build.js";
-import { getBookDigest } from "../digest/store.js";
+import { cancelJob, getJob, startJob } from "@marginalia/core/jobs/registry.js";
+import { getProvider } from "@marginalia/core/llm/provider.js";
+import { sectionRangeUiLabel, sectionUiLabel } from "@marginalia/core/llm/context.js";
+import { runDigest } from "@marginalia/core/digest/build.js";
+import { getBookDigest } from "@marginalia/core/digest/store.js";
 
 /** `GET /api/audio/*`, `POST /api/audio/test-voice` — engine-level, not
  * scoped to a resource. */

@@ -1,4 +1,4 @@
-import type Database from "better-sqlite3";
+import type { Db } from "@marginalia/core/platform/db.js";
 import type { VoiceMode } from "@marginalia/shared";
 
 export interface AudioStateRow {
@@ -34,7 +34,7 @@ function fromRow(row: RawRow): AudioStateRow {
  * (empty narrator voice, single mode, 1x speed), the same "works with zero
  * setup" convention `settings/store.ts` uses. The route layer fills in
  * `audioDefaultVoice` from Settings when `narratorVoice` is empty. */
-export function getAudioState(db: Database.Database, resourceId: string): AudioStateRow {
+export function getAudioState(db: Db, resourceId: string): AudioStateRow {
   const row = db
     .prepare(
       `SELECT resource_id, narrator_voice, voice_mode, speed, cast_scanned_at, updated_at
@@ -54,7 +54,7 @@ export function getAudioState(db: Database.Database, resourceId: string): AudioS
 
 /** M22: stamps `cast_scanned_at` after a cast scan completes — the signal
  * `AudioState.castScannedAt` surfaces so the UI knows a cast already exists. */
-export function markCastScanned(db: Database.Database, resourceId: string): void {
+export function markCastScanned(db: Db, resourceId: string): void {
   const current = getAudioState(db, resourceId);
   const next: AudioStateRow = { ...current, castScannedAt: new Date().toISOString() };
   db.prepare(
@@ -65,7 +65,7 @@ export function markCastScanned(db: Database.Database, resourceId: string): void
 }
 
 export function updateAudioState(
-  db: Database.Database,
+  db: Db,
   resourceId: string,
   update: { narratorVoice?: string; voiceMode?: VoiceMode; speed?: number },
 ): AudioStateRow {
