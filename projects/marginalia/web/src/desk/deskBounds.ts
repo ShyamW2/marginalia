@@ -18,11 +18,12 @@ export const BOOK_FOOTPRINT_HEIGHT = 252;
 
 /** The rim around the desk, in px — owned here rather than by
  * `DeskScene3D.tsx`'s `DeskSurface` because the clamp's bound *is* the rim's
- * inner edge, and the two must not drift when §D reshapes the rim. The rim
- * sits inside the desk's rect, so its inner edge is this far in from each
- * side. */
-export const DESK_RIM_WIDTH = 10;
-export const DESK_RIM_HEIGHT = 7;
+ * inner edge, and the two must not drift. The rim sits inside the desk's rect,
+ * so its inner edge is this far in from each side. M49 §D widened it from
+ * 10×7 to the moulding's 22×12 (`deskMoulding.ts` scales its profile from
+ * these two numbers). */
+export const DESK_RIM_WIDTH = 22;
+export const DESK_RIM_HEIGHT = 12;
 
 export interface DeskSize {
   width: number;

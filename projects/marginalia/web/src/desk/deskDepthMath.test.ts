@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   FLOOR_DEPTH,
+  NOTEPAD_PAPER_HEIGHT,
+  projectRaisedRect,
+  raisedPlaneScale,
+  raisedPlaneTransform,
   bookThickness,
   deskCameraFrame,
   depthPlaneRect,
@@ -239,5 +243,51 @@ describe("depthPlaneScale / depthPlaneRect", () => {
     const bare = depthPlaneRect(1440, 900, FLOOR_DEPTH, 0);
     const padded = depthPlaneRect(1440, 900, FLOOR_DEPTH, 0.02);
     expect(padded.width).toBeCloseTo(bare.width * 1.04, 9);
+  });
+});
+
+describe("the legal pad's raised plane (M49 §E)", () => {
+  const VW = 1920;
+  const VH = 1080;
+  const d = deskPerspectiveDistance(VH);
+  const pad = { left: VW - 32 - 260, top: 32 + 120, width: 260, height: 300 };
+
+  it("scales by d / (d − h), and not at all at h = 0", () => {
+    expect(raisedPlaneScale(0, d)).toBe(1);
+    expect(raisedPlaneScale(8, d)).toBeCloseTo(d / (d - 8));
+  });
+
+  it("moves each corner outward by exactly perspectiveSplay", () => {
+    const p = projectRaisedRect(pad, NOTEPAD_PAPER_HEIGHT, VW, VH);
+    const right = pad.left + pad.width;
+    const pRight = p.left + p.width;
+    expect(pRight - right).toBeCloseTo(perspectiveSplay(NOTEPAD_PAPER_HEIGHT, right - VW / 2, d));
+    expect(pad.top - p.top).toBeCloseTo(perspectiveSplay(NOTEPAD_PAPER_HEIGHT, VH / 2 - pad.top, d));
+  });
+
+  it("is a visible shift near the top-right of a wide window — the reason this exists", () => {
+    const p = projectRaisedRect(pad, NOTEPAD_PAPER_HEIGHT, VW, VH);
+    expect(p.left + p.width - (pad.left + pad.width)).toBeGreaterThan(5);
+  });
+
+  it("the CSS transform lands the element exactly on the projection", () => {
+    for (const [vw, vh] of [
+      [1440, 900],
+      [VW, VH],
+    ]) {
+      const t = raisedPlaneTransform(pad, NOTEPAD_PAPER_HEIGHT, vw, vh);
+      const p = projectRaisedRect(pad, NOTEPAD_PAPER_HEIGHT, vw, vh);
+      // CSS scale about (originX, originY) in element px.
+      const map = (x: number, y: number) => ({
+        x: pad.left + t.originX + (x - t.originX) * t.scale,
+        y: pad.top + t.originY + (y - t.originY) * t.scale,
+      });
+      const tl = map(0, 0);
+      const br = map(pad.width, pad.height);
+      expect(tl.x).toBeCloseTo(p.left);
+      expect(tl.y).toBeCloseTo(p.top);
+      expect(br.x).toBeCloseTo(p.left + p.width);
+      expect(br.y).toBeCloseTo(p.top + p.height);
+    }
   });
 });

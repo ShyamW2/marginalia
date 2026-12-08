@@ -8,7 +8,8 @@ import { useDepartedBook } from "../scene3d/departedBook.js";
 import { FrontKeyLight } from "../scene3d/FrontKeyLight.js";
 import { shelfViewFrame, type ShelfSlot } from "./shelfLayout.js";
 import { useDeskThemeColors } from "./useDeskThemeColors.js";
-import { GRAIN_TILE_HEIGHT, GRAIN_TILE_WIDTH, makeWoodTexture } from "./woodTexture.js";
+import { GRAIN_TILE_WIDTH, PLANK_TILE_HEIGHT, setWoodTiling } from "./woodTexture.js";
+import { useWood } from "./useWood.js";
 
 /** Exponential-decay rate for the hover lift, in e-folds per second
  * (`MathUtils.damp`'s lambda) — the Desk's own `LIFT_LAMBDA`, so a book reacts
@@ -143,20 +144,10 @@ function ShelfPlank({
 
   // The Desk's own board, same grain and same theme colours — one piece of
   // furniture seen from two angles, not two.
-  useEffect(() => {
-    const texture = makeWoodTexture(colors.surface, colors.grain);
-    if (texture) {
-      // Tint comes from the tile, so the material's own colour goes white —
-      // multiplying the two would darken the plank on every theme read.
-      boardMaterial.color.set("#ffffff");
-      boardMaterial.map = texture;
-    } else {
-      boardMaterial.color.set(colors.surface);
-      boardMaterial.map = null;
-    }
-    boardMaterial.needsUpdate = true;
-    return () => texture?.dispose();
-  }, [colors, boardMaterial]);
+  // M49 §D: one board of the Desk's own figure, colours and roughness, without
+  // the desk's seams and joints (`woodTexture.ts`'s "plank"). The plank's box
+  // UVs put the grain along its length.
+  const woodRef = useWood(boardMaterial, "plank", { surface: colors.surface, grain: colors.grain, seam: colors.seam }, 0.8);
 
   useEffect(() => () => boardMaterial.dispose(), [boardMaterial]);
 
@@ -170,10 +161,9 @@ function ShelfPlank({
 
     boardRef.current.scale.set(rect.width, PLANK_THICKNESS, depth);
     boardRef.current.position.set(centerX, topY - PLANK_THICKNESS / 2, PLANK_LIP - depth / 2);
-    const map = boardMaterial.map;
     // Repeat in world px, not in box-local UVs — otherwise the grain stretches
     // with the room instead of the plank simply showing more of the same board.
-    if (map) map.repeat.set(rect.width / GRAIN_TILE_WIDTH, depth / GRAIN_TILE_HEIGHT);
+    setWoodTiling(woodRef.current, rect.width / GRAIN_TILE_WIDTH, depth / PLANK_TILE_HEIGHT);
   });
 
   return (

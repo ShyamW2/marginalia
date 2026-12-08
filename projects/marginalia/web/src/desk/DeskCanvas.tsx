@@ -66,6 +66,10 @@ export function DeskCanvas({
   const containerRef = useRef<HTMLDivElement>(null);
   const tiltLayerRef = useRef<HTMLDivElement>(null);
   const turntableRef = useRef<HTMLButtonElement>(null);
+  // M49 §E: the notepad's footprint, binding and textarea, read by the 3D pad.
+  const notepadAnchorRef = useRef<HTMLDivElement>(null);
+  const notepadBindingRef = useRef<HTMLDivElement>(null);
+  const notepadTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [positions, setPositions] = useState<Record<string, ShelfState>>({});
   // M23 §C: a book is currently over the turntable. Owned here rather than in
   // `BookObject` because the *desk* knows what its drop targets are — a book
@@ -307,6 +311,7 @@ export function DeskCanvas({
         books={deskBooks}
         deskRef={tiltLayerRef}
         turntable={{ toolRef: turntableRef, engaged: listeningEngaged, dropActive: dropOnTurntable }}
+        notepad={{ anchorRef: notepadAnchorRef, bindingRef: notepadBindingRef, textareaRef: notepadTextareaRef }}
       />
     ),
     [deskBooks, listeningEngaged, dropOnTurntable],
@@ -355,7 +360,13 @@ export function DeskCanvas({
             />
           );
         })}
-        <Notepad onToast={onToast} />
+        <Notepad
+          onToast={onToast}
+          show3D={show3D}
+          anchorRef={notepadAnchorRef}
+          bindingRef={notepadBindingRef}
+          textareaRef={notepadTextareaRef}
+        />
         <ListeningTool
           toolRef={turntableRef}
           engaged={listeningEngaged}

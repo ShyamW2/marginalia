@@ -1,63 +1,157 @@
-.pad {
+/* M49 §E: the notepad is a yellow legal pad. Two presentations of one pad:
+   - with the 3D layer running, `Notepad3D` draws the paper, the block of
+     sheets and the tape, and `.padIs3D` strips this element down to its text
+     and controls, lifted onto the 3D top sheet (`useRaisedPad`);
+   - without it (reduced motion, a lost context), the rules below draw the
+     same pad in CSS: yellow paper, blue rules, a red double margin, the tape
+     as a pseudo-element, and the block of sheets from layered shadows.
+   The geometry the 3D sheet is painted from — the binding's height, the
+   band, the textarea's line height — is *measured* from this layout
+   (`legalPad.ts`), so these numbers are the single source. */
+
+.anchor {
   position: absolute;
-  top: 32px;
-  right: 32px;
+  /* Clear of the desk's moulding (22px, M49 §D) by another 22, so the pad's
+     corner — which perspective pushes outward — never crowds the rail. */
+  top: 44px;
+  right: 44px;
   width: 260px;
-  /* M20.7 "a paper-textured notepad": a feTurbulence tile blended with the
-     pad's own color via `background-blend-mode` — one background layer, no
-     extra DOM node or stacking-context bookkeeping against the desk's own
-     z-ordered books. Inlined as a data URI so it costs no network request.
-     `multiply` rather than ThreadPanel.module.css's `overlay`: this pad's
-     base is literally `#ffffff` in Paper, where `overlay` is a no-op by
-     definition (it only redistributes values *around* a base, and has no
-     room to move at pure white) — `multiply` reliably darkens regardless
-     of base. The `feComponentTransfer` compresses the noise toward
-     165–255 first, so that darkening reads as faint fiber shadow, not
-     speckle. */
-  background-color: var(--color-bg-raised);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch' result='n'/%3E%3CfeComponentTransfer in='n'%3E%3CfeFuncR type='linear' slope='0.35' intercept='0.65'/%3E%3CfeFuncG type='linear' slope='0.35' intercept='0.65'/%3E%3CfeFuncB type='linear' slope='0.35' intercept='0.65'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23p)'/%3E%3C/svg%3E");
-  background-blend-mode: multiply;
-  border: 1px solid var(--color-border);
-  border-radius: 4px 4px 10px 10px;
-  box-shadow: 0 6px 18px rgba(40, 30, 15, 0.16);
-  padding: 0.9rem 0.9rem 0.7rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
+  --notepad-binding-height: 34px;
+  --notepad-line: 22px;
+  --notepad-margin-x: 30px;
 }
 
-.header {
+.pad {
+  position: relative;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  flex-direction: column;
+  color: var(--notepad-text);
+  background-color: var(--notepad-paper);
+  /* The red double margin, from under the tape to the foot of the sheet. */
+  background-image: linear-gradient(
+    to right,
+    transparent var(--notepad-margin-x),
+    var(--notepad-margin) var(--notepad-margin-x),
+    var(--notepad-margin) calc(var(--notepad-margin-x) + 1px),
+    transparent calc(var(--notepad-margin-x) + 1px),
+    transparent calc(var(--notepad-margin-x) + 3px),
+    var(--notepad-margin) calc(var(--notepad-margin-x) + 3px),
+    var(--notepad-margin) calc(var(--notepad-margin-x) + 4px),
+    transparent calc(var(--notepad-margin-x) + 4px)
+  );
+  border-radius: 2px 2px 3px 3px;
+  /* The block of sheets, edge-on below the top sheet, then the chipboard
+     back, then a soft shadow on the desk. */
+  box-shadow:
+    0 1px 0 var(--notepad-edge),
+    0 2px 0 var(--notepad-paper),
+    0 3px 0 var(--notepad-edge),
+    0 4px 0 var(--notepad-paper),
+    0 5px 0 var(--notepad-edge),
+    0 7px 0 var(--notepad-backing),
+    0 10px 18px rgba(40, 30, 15, 0.22);
+}
+
+/* The binding tape, wrapping a hair past the sheet on each side. */
+.pad::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  right: -1px;
+  height: calc(var(--notepad-binding-height) + 1px);
+  background: var(--notepad-binding);
+  border-radius: 2px 2px 0 0;
+  box-shadow:
+    inset 0 -1px 0 rgba(0, 0, 0, 0.28),
+    0 1px 1px rgba(0, 0, 0, 0.12);
+}
+
+.binding {
+  position: relative;
+  z-index: 1;
+  height: var(--notepad-binding-height);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 6px 0 12px;
+  color: var(--notepad-binding-text);
 }
 
 .title {
   font-family: var(--font-serif);
   font-size: 0.95rem;
-  color: var(--color-text);
+  letter-spacing: 0.01em;
 }
 
 .status {
+  flex: 1;
   font-size: 0.68rem;
-  color: var(--color-text-muted);
+  opacity: 0.82;
+}
+
+/* Publish is a paper-register chip sitting on the tape (settled decision 12):
+   the outline variant is transparent, which would put dark control text on
+   maroon, so it takes the register's own paper ground here. */
+.binding .publishButton {
+  min-height: 0;
+  padding: 0.2rem 0.55rem;
+  background: var(--control-bg);
+}
+
+/* The header band between the tape and the first line: the perforation just
+   under the tape, and a heavier rule closing the band. */
+.band {
+  height: 30px;
+  flex: none;
+  background-image:
+    repeating-linear-gradient(
+      to right,
+      var(--notepad-rule) 0 2px,
+      transparent 2px 4px
+    ),
+    linear-gradient(var(--notepad-rule), var(--notepad-rule));
+  background-size:
+    100% 1px,
+    100% 1.5px;
+  background-position:
+    0 7px,
+    0 19px;
+  background-repeat: no-repeat;
 }
 
 .textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
   resize: vertical;
-  min-height: 140px;
+  min-height: calc(var(--notepad-line) * 10);
+  margin: 0;
+  padding: 0 12px 8px calc(var(--notepad-margin-x) + 12px);
   background: transparent;
   border: none;
-  color: var(--color-text);
+  border-radius: 0 0 3px 3px;
+  color: var(--notepad-text);
   font-family: var(--font-serif);
-  font-size: 0.88rem;
-  line-height: 1.5;
-  background-image: repeating-linear-gradient(
+  font-size: 15px;
+  /* ⚠️ The ruled spacing: `Notepad3D` paints its rules from this value, and
+     the 2D rules below repeat at it. */
+  line-height: var(--notepad-line);
+  background-image: linear-gradient(
     to bottom,
-    transparent,
-    transparent 1.45em,
-    var(--color-border) 1.46em
+    transparent calc(var(--notepad-line) - 4.5px),
+    var(--notepad-rule) calc(var(--notepad-line) - 4.5px),
+    var(--notepad-rule) calc(var(--notepad-line) - 3.5px),
+    transparent calc(var(--notepad-line) - 3.5px)
   );
+  background-size: 100% var(--notepad-line);
+  /* The rules scroll with the text in 2D. */
+  background-attachment: local;
+}
+
+.textarea::placeholder {
+  color: var(--notepad-text);
+  opacity: 0.62;
 }
 
 .textarea:focus {
@@ -69,14 +163,18 @@
   outline-offset: 2px;
 }
 
-.footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.5rem;
+/* With the 3D pad drawing the paper, this element keeps only its text and
+   controls. */
+.padIs3D {
+  background: none;
+  box-shadow: none;
 }
 
-.publishButton {
-  min-height: 0;
-  padding: 0.25rem 0.6rem;
+.padIs3D::before {
+  display: none;
+}
+
+.padIs3D .band,
+.padIs3D .textarea {
+  background-image: none;
 }

@@ -5,8 +5,11 @@ export interface DeskThemeColors {
   surface: string;
   /** The grain drawn over it. */
   grain: string;
-  /** The raised lip around the desk's edge. */
+  /** The seams between the desk's boards (M49 §D). */
+  seam: string;
+  /** The moulding around the desk's edge, and its grain. */
   rim: string;
+  rimGrain: string;
   /** The floor the desk stands on (M49 §C), its grain, and its board seams. */
   floor: string;
   floorGrain: string;
@@ -17,6 +20,14 @@ export interface DeskThemeColors {
   metal: string;
   /** The room's accent, for anything that lights up. */
   accent: string;
+  /** The legal pad (M49 §E): its paper, the page block's edge, rules, margin,
+   * binding tape and chipboard back. */
+  notepadPaper: string;
+  notepadEdge: string;
+  notepadRule: string;
+  notepadMargin: string;
+  notepadBinding: string;
+  notepadBacking: string;
 }
 
 // Read before the stylesheet has applied (or in a test environment with no
@@ -25,13 +36,21 @@ export interface DeskThemeColors {
 const FALLBACK: DeskThemeColors = {
   surface: "#eee6d6",
   grain: "#dccfb5",
+  seam: "#b4a283",
   rim: "#c3b092",
+  rimGrain: "#a8946f",
   floor: "#c2b194",
   floorGrain: "#ab9a7c",
   floorSeam: "#a39174",
   plinth: "#3a322a",
   metal: "#b9ac93",
   accent: "#c98b3a",
+  notepadPaper: "#f8eda0",
+  notepadEdge: "#ddd08a",
+  notepadRule: "#8fb4d4",
+  notepadMargin: "#d4625a",
+  notepadBinding: "#7a2633",
+  notepadBacking: "#8e887d",
 };
 
 function readDeskColors(): DeskThemeColors {
@@ -40,13 +59,21 @@ function readDeskColors(): DeskThemeColors {
   return {
     surface: v("--desk-surface", FALLBACK.surface),
     grain: v("--desk-grain", FALLBACK.grain),
+    seam: v("--desk-seam", FALLBACK.seam),
     rim: v("--desk-rim", FALLBACK.rim),
+    rimGrain: v("--desk-rim-grain", FALLBACK.rimGrain),
     floor: v("--desk-floor", FALLBACK.floor),
     floorGrain: v("--desk-floor-grain", FALLBACK.floorGrain),
     floorSeam: v("--desk-floor-seam", FALLBACK.floorSeam),
     plinth: v("--turntable-plinth", FALLBACK.plinth),
     metal: v("--turntable-metal", FALLBACK.metal),
     accent: v("--color-accent", FALLBACK.accent),
+    notepadPaper: v("--notepad-paper", FALLBACK.notepadPaper),
+    notepadEdge: v("--notepad-edge", FALLBACK.notepadEdge),
+    notepadRule: v("--notepad-rule", FALLBACK.notepadRule),
+    notepadMargin: v("--notepad-margin", FALLBACK.notepadMargin),
+    notepadBinding: v("--notepad-binding", FALLBACK.notepadBinding),
+    notepadBacking: v("--notepad-backing", FALLBACK.notepadBacking),
   };
 }
 

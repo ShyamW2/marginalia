@@ -7,7 +7,9 @@
   left: 0;
   right: 0;
   bottom: 0;
-  height: 16px;
+  /* The moulding's width (`deskBounds.ts` DESK_RIM_WIDTH, M49 §D), so the
+     grip sits centred on the bottom rail and the whole rail is grabbable. */
+  height: 22px;
   z-index: 99999;
   display: flex;
   align-items: center;

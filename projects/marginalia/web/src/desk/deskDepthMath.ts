@@ -231,3 +231,72 @@ export function depthPlaneRect(
   const scale = depthPlaneScale(depth, deskPerspectiveDistance(height)) * (1 + margin * 2);
   return { centerX: width / 2, centerZ: height / 2, width: width * scale, height: height * scale };
 }
+
+/** M49 §E: the legal pad's layers — a chipboard back and a block of sheets —
+ * so its top sheet stands `NOTEPAD_PAPER_HEIGHT` px above the desk. */
+export const NOTEPAD_BACKING_HEIGHT = 2;
+export const NOTEPAD_STACK_HEIGHT = 6;
+export const NOTEPAD_PAPER_HEIGHT = NOTEPAD_BACKING_HEIGHT + NOTEPAD_STACK_HEIGHT;
+
+export interface ScreenRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * The scale a plane `h` px **above** the desk is drawn at by the Desk's camera,
+ * about the viewport's centre — the mirror of `depthPlaneScale` for a plane
+ * below. A point at height `h` is `d − h` from the eye, so it spans `d / (d − h)`
+ * times as much of the view as the same point on the desk.
+ */
+export function raisedPlaneScale(height: number, distance: number): number {
+  const d = Math.max(1, distance);
+  const h = Math.min(Math.max(0, height), d - 1);
+  return d / (d - h);
+}
+
+/**
+ * Where a rect drawn on the desk (its DOM footprint, viewport px) lands on
+ * screen when it is lifted to height `h` (M49 §E). The legal pad's top sheet
+ * stands 8px up, and near the top-right corner of a wide window perspective
+ * moves it ~9px — enough for typed text to slide visibly off the ruled lines.
+ */
+export function projectRaisedRect(
+  rect: ScreenRect,
+  height: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): ScreenRect & { scale: number } {
+  const scale = raisedPlaneScale(height, deskPerspectiveDistance(viewportHeight));
+  const cx = viewportWidth / 2;
+  const cy = viewportHeight / 2;
+  return {
+    left: cx + (rect.left - cx) * scale,
+    top: cy + (rect.top - cy) * scale,
+    width: rect.width * scale,
+    height: rect.height * scale,
+    scale,
+  };
+}
+
+/**
+ * The CSS transform that moves a DOM element laid out on `rect` onto that
+ * projection: `scale(scale)` about `transform-origin: originX originY`, the
+ * viewport's centre expressed in the element's own px (it may lie outside the
+ * element). A pure scale, so the element's `line-height` scales with it and a
+ * textarea's lines keep the ruled spacing.
+ */
+export function raisedPlaneTransform(
+  rect: ScreenRect,
+  height: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): { scale: number; originX: number; originY: number } {
+  return {
+    scale: raisedPlaneScale(height, deskPerspectiveDistance(viewportHeight)),
+    originX: viewportWidth / 2 - rect.left,
+    originY: viewportHeight / 2 - rect.top,
+  };
+}

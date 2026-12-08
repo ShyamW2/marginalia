@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, type MutableRefObject, type RefObject } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
-import { MathUtils, MeshBasicMaterial, MeshStandardMaterial, Vector3, type Group, type Mesh } from "three";
+import {
+  BufferAttribute,
+  BufferGeometry,
+  MathUtils,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  Vector3,
+  type Group,
+  type Mesh,
+} from "three";
 import type { MotionValue } from "motion/react";
 import { Book3D } from "../scene3d/Book3D.js";
 import { CameraRig } from "../scene3d/CameraRig.js";
@@ -24,8 +33,10 @@ import {
   makeSoftShadowMaterial,
   syncSoftShadowOpacity,
 } from "./softShadow.js";
-import { DESK_RIM_HEIGHT, DESK_RIM_WIDTH } from "./deskBounds.js";
-import { GRAIN_TILE_HEIGHT, GRAIN_TILE_WIDTH, makeWoodTexture } from "./woodTexture.js";
+import { buildMoulding } from "./deskMoulding.js";
+import { GRAIN_TILE_HEIGHT, GRAIN_TILE_WIDTH, setWoodTiling } from "./woodTexture.js";
+import { useWood } from "./useWood.js";
+import { Notepad3D, type Notepad3DProps } from "./Notepad3D.js";
 import { Turntable3D, type Turntable3DProps } from "./Turntable3D.js";
 import { useDeskThemeColors } from "./useDeskThemeColors.js";
 
@@ -96,12 +107,15 @@ export function DeskScene3D({
   books,
   deskRef,
   turntable,
+  notepad,
 }: {
   books: DeskBookPlacement[];
   deskRef: RefObject<HTMLElement>;
   /** M23 §C. Optional so the desk's scene stays renderable without it — the
    * turntable is an object standing on this surface, not part of it. */
   turntable?: Turntable3DProps;
+  /** M49 §E: the legal pad. Optional for the same reason. */
+  notepad?: Notepad3DProps;
 }) {
   const originRef = useRef<Origin>({ x: 0, z: 0 });
 
@@ -127,6 +141,7 @@ export function DeskScene3D({
       <DeskRoom deskRef={deskRef} originRef={originRef} />
       <DeskSurface deskRef={deskRef} originRef={originRef} />
       {turntable && <Turntable3D {...turntable} />}
+      {notepad && <Notepad3D {...notepad} />}
       {books
         .filter((book) => book.resourceId !== departed)
         .map((book) => (
@@ -297,36 +312,29 @@ function DeskRoom({ deskRef, originRef }: { deskRef: RefObject<HTMLElement>; ori
  */
 function DeskSurface({ deskRef, originRef }: { deskRef: RefObject<HTMLElement>; originRef: MutableRefObject<Origin> }) {
   const planeRef = useRef<Mesh>(null!);
+  const mouldingRef = useRef<Mesh>(null!);
   const shadowSignatureRef = useRef("");
-  const edgeRefs = useRef<(Mesh | null)[]>([null, null, null, null]);
+  const mouldingSizeRef = useRef("");
   const colors = useDeskThemeColors();
 
   const surfaceMaterial = useMemo(() => new MeshStandardMaterial({ roughness: 0.82, metalness: 0 }), []);
-  const edgeMaterial = useMemo(() => new MeshStandardMaterial({ roughness: 0.6, metalness: 0 }), []);
+  // M49 §D: the moulding is its own piece of wood, grain running along the
+  // rail (its UVs, `deskMoulding.ts`), a little more polished than the board.
+  const mouldingMaterial = useMemo(() => new MeshStandardMaterial({ roughness: 0.6, metalness: 0 }), []);
+  const mouldingGeometry = useMemo(() => new BufferGeometry(), []);
 
-  useEffect(() => {
-    surfaceMaterial.color.set(colors.surface);
-    edgeMaterial.color.set(colors.rim);
-    const texture = makeWoodTexture(colors.surface, colors.grain);
-    if (texture) {
-      // Tint comes from the tile itself, so the material's own colour goes
-      // white — multiplying the two would darken the desk on every theme read.
-      surfaceMaterial.color.set("#ffffff");
-      surfaceMaterial.map = texture;
-    } else {
-      surfaceMaterial.map = null;
-    }
-    surfaceMaterial.needsUpdate = true;
-    return () => texture?.dispose();
-  }, [colors, surfaceMaterial, edgeMaterial]);
+  const boardRef = useWood(surfaceMaterial, "board", { surface: colors.surface, grain: colors.grain, seam: colors.seam }, 0.82);
+  // Tiling is baked into the moulding's UVs (world px), so nothing per frame.
+  useWood(mouldingMaterial, "rail", { surface: colors.rim, grain: colors.rimGrain, seam: colors.rimGrain }, 0.6);
 
   useEffect(() => {
     return () => {
       surfaceMaterial.dispose();
-      edgeMaterial.dispose();
+      mouldingMaterial.dispose();
+      mouldingGeometry.dispose();
       setShadowFocus(null);
     };
-  }, [surfaceMaterial, edgeMaterial]);
+  }, [surfaceMaterial, mouldingMaterial, mouldingGeometry]);
 
   useFrame((state) => {
     const rect = deskRef.current?.getBoundingClientRect();
@@ -351,33 +359,28 @@ function DeskSurface({ deskRef, originRef }: { deskRef: RefObject<HTMLElement>; 
     const plane = planeRef.current;
     plane.scale.set(width, height, 1);
     plane.position.set(centerX, 0, centerZ);
-    const map = surfaceMaterial.map;
-    if (map) {
-      // Repeat in world px, not in plane-local UVs — otherwise the grain
-      // stretches with the window instead of the desk simply showing more of
-      // the same board.
-      map.repeat.set(width / GRAIN_TILE_WIDTH, height / GRAIN_TILE_HEIGHT);
-    }
+    // Repeat in world px, not in plane-local UVs — otherwise the grain
+    // stretches with the window instead of the desk simply showing more of
+    // the same board. Anchored to the desk's **top** edge (the plane's v runs
+    // up the screen, so v = 1 is the top): dragging the bottom edge then
+    // reveals more boards below instead of sliding every seam up the desk.
+    const repeatY = height / GRAIN_TILE_HEIGHT;
+    setWoodTiling(boardRef.current, width / GRAIN_TILE_WIDTH, repeatY, 0, -(repeatY % 1));
 
-    // Four boxes framing the plane's perimeter — top, bottom, left, right, in
-    // that order — a shallow lip rather than a hard bevel. Under a perspective
-    // camera these are the desk's own depth cue: the near rails show their
-    // inner faces, the far ones their outer, and the frame leans outward from
-    // the centre exactly as a real tray would.
-    // M49 §B: inside the desk's rect, so the rect is the whole piece of
-    // furniture and the rim's inner edge is exactly where `deskBounds.ts`
-    // stops a book. Top and bottom run the full width; the sides fit between.
-    const rim = DESK_RIM_WIDTH;
-    const rimHeight = DESK_RIM_HEIGHT;
-    const [top, bottom, left, right] = edgeRefs.current;
-    top?.scale.set(width, rimHeight, rim);
-    top?.position.set(centerX, rimHeight / 2, originRef.current.z + rim / 2);
-    bottom?.scale.set(width, rimHeight, rim);
-    bottom?.position.set(centerX, rimHeight / 2, originRef.current.z + height - rim / 2);
-    left?.scale.set(rim, rimHeight, height - rim * 2);
-    left?.position.set(originRef.current.x + rim / 2, rimHeight / 2, centerZ);
-    right?.scale.set(rim, rimHeight, height - rim * 2);
-    right?.position.set(originRef.current.x + width - rim / 2, rimHeight / 2, centerZ);
+    // M49 §D: the moulding, rebuilt only when the desk changes size (a window
+    // resize, or the bottom edge being dragged) — a few hundred vertices.
+    // Built in desk-local px, so a scroll only moves the mesh.
+    const size = `${width}x${height}`;
+    if (size !== mouldingSizeRef.current) {
+      mouldingSizeRef.current = size;
+      const buffers = buildMoulding(width, height);
+      mouldingGeometry.setAttribute("position", new BufferAttribute(buffers.positions, 3));
+      mouldingGeometry.setAttribute("normal", new BufferAttribute(buffers.normals, 3));
+      mouldingGeometry.setAttribute("uv", new BufferAttribute(buffers.uvs, 2));
+      mouldingGeometry.setIndex(new BufferAttribute(buffers.indices, 1));
+      mouldingGeometry.computeBoundingSphere();
+    }
+    mouldingRef.current.position.set(originRef.current.x, 0, originRef.current.z);
   });
 
   return (
@@ -386,19 +389,13 @@ function DeskSurface({ deskRef, originRef }: { deskRef: RefObject<HTMLElement>; 
         <planeGeometry args={[1, 1]} />
         <primitive object={surfaceMaterial} attach="material" />
       </mesh>
-      {[0, 1, 2, 3].map((i) => (
-        <mesh
-          key={i}
-          ref={(el) => {
-            edgeRefs.current[i] = el;
-          }}
-          receiveShadow
-          castShadow
-        >
-          <boxGeometry args={[1, 1, 1]} />
-          <primitive object={edgeMaterial} attach="material" />
-        </mesh>
-      ))}
+      {/* M49 §D: one ogee moulding swept round the desk with mitred corners
+          (`deskMoulding.ts`), replacing the four flat boxes. Inside the desk's
+          rect, so the rect is the whole piece of furniture and the moulding's
+          inner foot is exactly where `deskBounds.ts` stops a book. */}
+      <mesh ref={mouldingRef} geometry={mouldingGeometry} receiveShadow castShadow>
+        <primitive object={mouldingMaterial} attach="material" />
+      </mesh>
     </>
   );
 }

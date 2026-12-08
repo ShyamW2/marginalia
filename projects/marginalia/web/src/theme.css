@@ -33,6 +33,10 @@
   --desk-surface: #eee6d6;
   --desk-grain: #dccfb5;
   --desk-rim: #c3b092;
+  /* M49 §D: the seams between the desk's boards, and the grain on the
+   * moulding round its edge (the moulding's base tone is --desk-rim). */
+  --desk-seam: #b4a283;
+  --desk-rim-grain: #a8946f;
 
   /* The floor under the desk (M49 §C), seen through the page's margins. Oak
    * boards a clear step darker than the desk, so the desk reads as a piece of
@@ -50,6 +54,19 @@
    * Its lit state borrows --color-accent, like every other "this is on". */
   --turntable-plinth: #3a322a;
   --turntable-metal: #b9ac93;
+
+  /* The notepad as a yellow legal pad (M49 §E): canary paper, pale blue rules,
+   * a red double margin, and maroon tape across the top on a chipboard back.
+   * Text on the paper is --notepad-text at ~13:1; on the tape,
+   * --notepad-binding-text at ~10:1 (notepadTokens.test.ts holds both). */
+  --notepad-paper: #f8eda0;
+  --notepad-edge: #ddd08a;
+  --notepad-rule: #8fb4d4;
+  --notepad-margin: #d4625a;
+  --notepad-binding: #7a2633;
+  --notepad-binding-text: #f7ebe0;
+  --notepad-backing: #8e887d;
+  --notepad-text: #2a2620;
 
   /*
    * Highlight kinds (docs/marginalia/DESIGN.md, docs/decisions.md
@@ -125,11 +142,23 @@
   --desk-surface: #2b2721;
   --desk-grain: #211e19;
   --desk-rim: #453e33;
+  --desk-seam: #141210;
+  --desk-rim-grain: #2f2a22;
   --desk-floor: #14120f;
   --desk-floor-grain: #0c0b09;
   --desk-floor-seam: #050403;
   --turntable-plinth: #171512;
   --turntable-metal: #8d8272;
+  /* Dark themes get their own yellow: a dimmed, warm legal pad rather than a
+   * bright one glowing on a dark desk, with pale text chosen to pass on it. */
+  --notepad-paper: #574b27;
+  --notepad-edge: #463c1f;
+  --notepad-rule: #6c84a0;
+  --notepad-margin: #a65047;
+  --notepad-binding: #5c2029;
+  --notepad-binding-text: #efdfd2;
+  --notepad-backing: #3a3631;
+  --notepad-text: #f3e9c6;
 
   --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.4);
 }
@@ -152,11 +181,23 @@
     --desk-surface: #2b2721;
     --desk-grain: #211e19;
     --desk-rim: #453e33;
+    --desk-seam: #141210;
+    --desk-rim-grain: #2f2a22;
+  --desk-seam: #141210;
+  --desk-rim-grain: #2f2a22;
     --desk-floor: #14120f;
     --desk-floor-grain: #0c0b09;
     --desk-floor-seam: #050403;
     --turntable-plinth: #171512;
     --turntable-metal: #8d8272;
+    --notepad-paper: #574b27;
+    --notepad-edge: #463c1f;
+    --notepad-rule: #6c84a0;
+    --notepad-margin: #a65047;
+    --notepad-binding: #5c2029;
+    --notepad-binding-text: #efdfd2;
+    --notepad-backing: #3a3631;
+    --notepad-text: #f3e9c6;
 
     --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.4);
   }
