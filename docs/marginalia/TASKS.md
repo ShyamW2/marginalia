@@ -3149,6 +3149,497 @@ not spend this milestone re-bounding the job registry.
       imports an EPUB, answers a question, publishes to a vault, survives a restart. Until
       then this arc is built, not shipped.
 
+### M49 — 3D visual upgrades: the whole page turn, and a richer desk
+
+**Scoped 2026-09-18 from the operator's list, and reviewed the same day (the four answers
+are below and in decisions.md 2026-09-18).** **Built 2026-09-18 (later): §B and §C in full, and
+§A up to its operator gate — the geometry, the harness toggle and the looming measurement —
+with the reader wiring left gated on the operator's harness verdict.** Choices and deviations
+are in decisions.md 2026-09-18 "M49 built"; measurements in NOTES.md "M49". **§A–§C committed
+2026-12-08 (`04cb120`); §D and §E built and committed the same day (`9cc71f7`)** — choices in
+decisions.md 2026-12-08 "M49 §D and §E built", evidence in NOTES.md "M49 §D and §E". Only
+the Verify (an operator pass on both machines) is open. It doesn't depend on M48, which is deferred (unsigned friends alpha
+first), and it doesn't touch packaging, so it can start whether or not M47's CI/clean-Mac
+Verify has closed. It isn't part of the Desktop arc, so settled decision 4's "no reader
+feature in M44–M48" doesn't apply. Everything here is a change to how existing objects
+look. No new object gains a behaviour.
+
+The operator's list, in their order, is §A–§E below. The suggested **build** order is
+different and is given at the end with the reasons for it.
+
+#### §0 — What the code does today (checked 2026-09-18, so each task starts from fact)
+
+- **The turn never lifts the sheet off the page.** `pageFold.ts`'s cone is a roll that lies
+  *on* the leaf: `coneLiftAt` gives each point a height from the roll profile, and the
+  flat tail floats at a constant `ROLL_END.z × arcLength`. Nothing rotates the sheet about
+  the spine. So the sheet reaches the facing leaf only by sliding its crease across, and
+  it can land only if the roll shrinks along the way. That shrinking is the "cheat" the
+  operator sees, and it has two parts: `HINGE_ARC_CURVE`'s `end: 0.4`
+  (`usePageTurnAnimation.ts:101`) and `settleArc`'s `1 − t²` relax (`pageFold.ts:1216`).
+  Neither is a bug. `settleArc`'s docstring explains they are the only way a roll-on-the-page
+  model can land: a fixed arc floats a roll-diameter above the page and stalls ~120px short.
+- **The page-turn mesh is unlit** (`PageFold3D.tsx`, `ShaderMaterial`, "hence unlit
+  materials"), and it draws its own shadow triples (`foldMesh.ts` `shadows()`). §C's lighting
+  changes therefore can't affect the reader.
+- **The shared lights are a directional key "over the reader's left shoulder"**
+  (`SceneLights.tsx:41`) plus an ambient light, calibrated so `ambient + key·cos θ ≈ π`,
+  which keeps the desk plane at its CSS token colour (see the ⚠️ there). `FrontKeyLight`
+  (shelf, and an opening from the shelf) is front-left "to match". DESIGN.md calls the Desk
+  "warm, tactile, daylight".
+- **Why the shadows pixelate:** one 1024² map stretched over the viewport + 300px each
+  side comes to about 2 world px per texel. `<Canvas shadows>` gives three's default
+  `PCFShadowMap`, which has hard texel steps. The map is re-rendered every frame because
+  the Desk's frameloop is `"always"`. And `normalBias = 2` pulls the shadow off the
+  book's edge. A 2px texel can't resolve `Book3D`'s page block, board overhang or spine
+  round, which is why the shadow "doesn't match the book".
+- **Nothing stops a book leaving the desk.** `BookObject.tsx` sets `drag` with no
+  `dragConstraints`, and `handleDragEnd` saves `x.get()/y.get()` unchanged through
+  `PUT /resources/:id/shelf`. The desk grows downward to fit its books
+  (`DeskCanvas.tsx` `contentHeight`, M20.7) by design. Books are rotated ±4°
+  (`shelfDefaults.ts`).
+- **The desk material** is a 512×256 canvas tile of 220 sine strokes on a flat fill, with
+  one `MeshStandardMaterial` at roughness 0.82 and no roughness or bump variation. The
+  shelf plank shares it (`woodTexture.ts`). The edge is four 10-wide × 7-tall boxes in one
+  flat material (`DeskScene3D.tsx` `DeskSurface`).
+- **The notepad is DOM only** (`Notepad.tsx`, `Notepad.module.css`): a paper-noise `div`
+  with a straight-down `box-shadow`, and nothing for it in 3D. The turntable, by contrast,
+  is a DOM hit target (`ListeningTool`) plus a 3D object (`Turntable3D`) switched on
+  `show3D`, and that is the precedent §E follows.
+
+#### Decisions, answered at review (2026-09-18)
+
+1. **No lamp for now, and the light keeps its direction.** The ask was for a Desk that
+   looks more cinematic and rich, not for a light source. The key light stays "over the
+   reader's left shoulder", so DESIGN.md, `SceneLights`' direction and `FrontKeyLight`
+   don't change. The work goes into textures, the wood, the room under the desk, and
+   shadow quality. **The reader's page-turn shadows are left alone.**
+2. **All four edges are hard, and the bottom edge can be resized.** A book can't be
+   dragged past any edge. The reader makes room for more books by dragging the desk's
+   bottom edge down.
+3. **A yellow legal pad**, as a 3D object on the turntable's pattern.
+4. **The turning page may rise as far as looks right, provided it stays in frame.** That
+   is §A's acceptance bar: the whole sheet stays inside the viewport at every point of the
+   turn.
+
+#### §A — The page turn goes all the way over
+
+Read PAGE_CURL.md §2d, §3 and §4 and decisions.md 2026-08-26 ("A turn is a gesture")
+first. **This supersedes M27's open operator sign-off**, since there's no point signing
+off a shape that is about to change. M27's Verify folds into §A's, and retiring
+`drawPageFold` stays gated on that sign-off as before.
+
+- [x] **Design gate, in `harness/pageCone.html`, before any reader change.** Add a rigid
+      **rotation θ about the spine**, applied on top of the existing cone. This is the
+      standard page-turn model (Hong, Stein & Lorincz, "Turning pages of 3D electronic
+      books", 2006: conical deformation plus rotation about the spine). θ runs from 0 at
+      rest to π when turned, driven by `HingeRelease.progress`. As θ rises, the roll
+      relaxes, so the rotation is what carries the sheet over and the arc no longer has to.
+      The operator judges it by feel beside the current hinge, with the same gesture.
+      ⚠️ **Measure the looming before choosing a θ curve.** Project a sheet at θ = 90° through
+      `deskViewFrame` at the operator's two window sizes and record how big it gets on screen
+      (NOTES.md). **The bar is decision 4: the sheet stays in frame.** Test it with the
+      reader at its largest leaf and in immersive mode, where the leaf fills the viewport and
+      there's the least room above it. If the sheet leaves the frame, there are two options
+      that keep settled decision 14b.
+      (a) Give the fold its own camera **distance**: `deskCameraFrame` already takes one, and
+      the page plane stays 1:1 at any distance. This amends the 2026-08-26 "borrow the Desk's
+      camera" ruling, and the amendment has to be recorded. (b) Flatten the rotation's
+      vertical component, so the sheet rises less than a rigid page would. Don't pick
+      between them before measuring.
+      _Acceptance: in the harness, a drag from each anchor turns the sheet fully over with a
+      roll radius that doesn't visibly narrow late in the turn; the whole sheet stays inside
+      the viewport at every θ, in windowed and immersive mode; the operator prefers it to
+      the current hinge; the looming measurement is in NOTES.md._
+      _2026-09-18: the harness half is built and the measurement is taken; **the operator's
+      verdict is the open part.** `pageCone.html?model=cone&sheet=turn` puts the turn on the
+      same stage and the same gesture as the hinge (a live `sheet` toggle — only one stage can
+      be the mesh), with `fit`/`rise`/`curl`/`relax` controls, and `window.__fold.theta` for
+      automation. θ is **solved from the pointer**, not driven by `HingeRelease.progress` (see
+      decisions.md: a progress-driven θ plus the M27 cone carries the sheet across twice), and
+      progress is `θ/π`. **The looming, measured** (NOTES.md "M49 §A — the looming"): a rigid
+      page at θ = 90° overflows the frame by 1,000–5,000px windowed and passes *behind the
+      camera* in single-page immersive; the Desk camera leaves a spread leaf ~132px of rise
+      windowed and **~24px in immersive** (the card sits 13px from the top). Today's M27 hinge
+      already overflows by 38–210px. **Chosen: (b), flattening**, computed per layout
+      (`maxTurnRise`, `fitTurnToFrame`), because (a) cannot help where the leaf fills the view:
+      a farther camera shrinks both the looming and the growth that shows the rise, and the
+      budget is the 13px margin either way. Consequence the operator should judge: in
+      immersive the turn is nearly flat (15px of rise, 7% of the curl)._
+      _2026-09-18 (later), **operator verdict on the turn: too rigid as a whole** — but the way
+      the sheet's root leaves the gutter is right. The ask: keep the M27 cone's curl for most of
+      the turn, and late (~70–80% of the way) let only the strip next to the spine hinge up.
+      Built as a third candidate, `?sheet=gutter` (**"hinge + gutter"** in the panel): the M27
+      hinge unchanged (travel, release, `settleArc` landing), plus `computeGutterFold` — a
+      *bend*, not a rotation: each row's tangent turns by `angle · w(u/zone)`, so the root leaves
+      the spine at `angle` and the roll and tail past the strip keep the cone's shape exactly,
+      carried up. The angle opens from `from` (60%) to `peak` (80%) and shuts by the landing,
+      so the landing is M27's. Sliders: root angle (40°), bend strip (0.30 × leaf), opens
+      from, fully open at; all in the URL. Spine corners fixed and the anchor under the pointer
+      (re-solved for the carry), tested in `pageCone.test.ts` "the gutter hinge". Not yet fitted
+      to decision 4's frame (it adds ~20–40px of lift at the peak). **Open: the operator's
+      verdict on the gutter by feel, and its tuning.**_
+      _2026-09-18 (later), **operator: the gutter doesn't help — the real problem is the stall.**
+      A straight mid-edge drag parks the roll ~140px short (on a 380px leaf) however far the
+      hand goes, because `computeConeFold` clamps the crease at the binding and the roll keeps its
+      size. **Built: `unroll`** (`computeConeFold`'s 7th argument; `ConeFold.unrolled`;
+      harness checkbox "past the spine", `?unroll=1`, on by default). Past the binding the same
+      roll is entered `unrolled` of the way along and moved so the spine stays on the page. The
+      root leaves the spine at the roll's tangent there, the roll keeps its size, and at the
+      mirror every point is on the tail at zero height, so the landing is flat without
+      `settleArc` (the harness skips it with `unroll` on). Identical to M27 until the crease
+      reaches the binding; anchor under the pointer to the mirror (5 tests in `pageCone.test.ts`
+      "unrolling past the binding"). **Not addressed: the corner "snap"** in the operator's
+      biased drag. It is the apex locking onto a spine corner (`apexY` pinned to 0 or `height`),
+      after which the sheet pivots about that corner. It is continuous (no per-step jump over ~16px
+      in a 4px-step sweep) but fast, and it needs its own fix._
+      _2026-09-18, **gate closed: the operator approved `unroll` and asked for it in the reader.**
+      The rotation about the spine (`computeTurnFold`) and the gutter hinge were not chosen. Both
+      stay in the harness only._
+- [x] **The geometry, in the pure half of `pageFold.ts`.** Add θ as an input to the cone
+      (`computeConeFold`/`deformPointOnCone`/`coneLiftAt`). With θ = 0 it must reproduce
+      today's output exactly, so today's model is the degenerate case, as the bisector was
+      for the roll. Every PAGE_CURL §3 invariant keeps holding: the spine-edge corners stay
+      within a pixel at every θ; the anchor stays under the pointer the hinge can honour;
+      the leaf is fully covered at progress 1. **The landing is now θ = π exactly**, and it
+      must be pixel-identical to the facing leaf, so unmounting stays invisible without
+      depending on `settleArc`.
+      ⚠️ Keep deforming in float64 and uploading positions (M27's "none of it survives
+      float32" still applies).
+      _Acceptance: `pageCone.test.ts` passes at θ = 0 unchanged, plus new cases at θ ∈ {π/4,
+      π/2, 3π/4, π} for the three invariants and the landing._
+      _Done 2026-09-18. `ConeFold` gains optional `theta` and `rise`; `deformPointOnCone`,
+      `coneLiftAt` and `sampleConeAt` apply the turn after the cone (bit-identical at θ = 0,
+      tested), still in float64. `computeTurnFold` solves a drag (bisection on θ, the cone
+      given a virtual pointer that only curls), `turnSettlePointer` finishes or springs back
+      a release, `maxTurnRise`/`turnSheetOverflow`/`fitTurnToFrame` are decision 4 as
+      numbers. `pageCone.test.ts`: 34 new cases (spine corners, anchor under the pointer,
+      monotone θ through every quarter, the exact landing, the in-frame bar at four measured
+      layouts); `foldMesh.test.ts`: 3 (coverage, facing at the landing, shadows). The shadow
+      triples follow θ (the lifted flat part joins the roll's footprint)._
+- [~] **Wire it into the reader and retune.** _2026-09-18: wired as **the M27 hinge plus
+      `unroll`**, not the turn (see the gate above): `HINGE_UNROLL` in
+      `usePageTurnAnimation.ts` → `PageFold3D`'s `unrollPastBinding`, and a committed
+      release no longer runs `settleArc` (the unrolled sheet lands flat on its own). Driven in the
+      real reader (Alice, spread, swiftshader). A straight mid-edge drag follows the pointer to
+      60px from the window's left edge, with the roll going into the spine rather than parking. A
+      spring-back returned to page 1 of 3 at 7% with the original text, and a commit landed on page
+      2 with no visible pop. **Left for the operator:** `HINGE_ARC_CURVE`'s `end: 0.4` was part of
+      the stall workaround and is unchanged. Retune it by feel if the late roll now reads too
+      small. The corner snap (apex locking to a spine corner) is still open. The unrolled sheet
+      rises no higher than M27's did (its lift falls as it unrolls), so decision 4's frame bar is no
+      worse than today's. The remaining text of this item describes the turn and is superseded
+      where it conflicts._
+      **Wire it into the reader and retune.** `usePageTurnAnimation.ts` drives θ from the
+      drag and from `hingeRelease`/`settleArc`. `HINGE_ARC_CURVE` and `settleArc`'s relax
+      get **retuned by the operator in the harness**. Don't carry `end: 0.4` or `1 − t²`
+      across, because the reason they exist is gone. `HINGE_COMMIT_AT` must still match the
+      shipped commit point in *travel*. `foldMesh.ts`'s shadow triples should follow θ: the
+      sheet's shadow on the far leaf lengthens as the sheet rises and shrinks as it comes
+      down. **Their direction and look don't change** (decision 1): they only follow the
+      sheet's new pose. The back face (M27) is visible for θ > π/2 and needs no new capture.
+      ⚠️ `FarLeafCover`'s three states, the spring-back CFI round-trip and the `960`
+      elevation are unchanged. Re-run M27's Playwright checks rather than assuming they
+      still pass.
+      _Acceptance: in spread and single-page mode, a committed turn lands flat and a
+      spring-back lands on byte-identical text; a pure test checks that the projected sheet
+      stays inside the viewport at every θ for both leaf sizes; the p90 draw cost is reported as before and
+      is no worse than today's by more than the harness measurement predicts;
+      reduced motion and `slide` still mount no fold._
+      _Not started — gated on the design gate's verdict, as written. Ready for it:
+      `PageFold3D` takes an optional `getTurn` (absent = today's hinge, which is what the
+      reader passes). Two things found on the way that this task inherits: the back face is
+      always washed `BACK_LIFT` toward paper, so a landed sheet is *not* pixel-identical to
+      the page under it (M27's landing has the same property); and the reader's
+      `HINGE_ARC_CURVE` start of 2.2× is what makes today's hinge overflow — the turn's fit
+      will cap it per layout._
+- [x] **Re-read PAGE_CURL.md §2c** ("text squeezing into the curl", which M27 found comes
+      free with a mesh) against the rotated sheet, and update PAGE_CURL.md §1 and §3 to
+      describe the new model.
+      _Partly: PAGE_CURL.md §1 and §3 now describe the turn as the candidate model and its
+      invariants. The §2c re-read belongs with the verdict: under the fitted rise the sheet
+      barely leaves the page in immersive, so the "see under the lifted edge" band is at most
+      a few px there._
+
+#### §B — Books stay on the desk
+
+- [x] **A pure `clampToDesk(position, rotationDeg, deskSize)`**, next to `deskDepthMath.ts`
+      and tested. It bounds the **rotated cover footprint's** bounding box, not the
+      draggable element, which also contains the hover info strip. The limits are the
+      rim's **inner** edge, and the rim width comes from the same constant `DeskSurface`
+      uses, because §D will change it.
+      _Acceptance: unit tests cover all four edges, all four corners, and ±4° rotation at
+      each._
+      _Done 2026-09-18: `desk/deskBounds.ts` (+ `deskBounds.test.ts`, 36 cases). The rim moved
+      *inside* the desk's rect so its inner edge is the rect inset by `DESK_RIM_WIDTH` (see
+      decisions.md)._
+- [x] **Enforce it during the drag, not only when the drag ends.** Use `dragConstraints`
+      from the clamp, with `dragElastic: 0`. ⚠️ The 3D book reads the same `x`/`y` motion
+      values, so any elastic overshoot would push the 3D book through the rim. Keep the edge
+      hard unless the 3D side clamps too. `handleDragEnd` saves the clamped value, and
+      turntable drop detection is unchanged.
+      _Acceptance: dragging a book hard into each edge and corner stops it at the rim; the
+      3D book and the DOM hit target stay together the whole way; nothing out of bounds is
+      ever saved._
+      _Done. `dragConstraints` + `dragElastic={0}`, **and** a clamp in `onDrag` (runs after
+      motion writes the value, before anything draws), and again at save. Verified live on
+      the GPU: all eight pushes end flush with the rim (≤ 0.14px). Mid-drag the DOM element
+      pokes 3–5px past the rim only because the drag state scales it to 1.04; the 3D book
+      reads x/y, not scale. Found on the way: the cover `<img>` was inline, so the element was
+      256px tall around a 252px book and rotated about a point 2px off the 3D book's — fixed
+      (`.coverArt`)._
+- [x] **Clamp when rendering, and never rewrite stored positions.** A saved position can be
+      out of bounds today, and the two-machine setup means one arrangement is shown on two
+      screen sizes. A narrower window must show the book clamped, and the saved position
+      must stay untouched until the reader moves that book, so widening the window restores
+      the arrangement. Re-clamp live on resize.
+      _Acceptance: an existing out-of-bounds row renders inside the desk and its database
+      row is unchanged; a window resize reflows books to the edge and back._
+      _Done. Verified live: a row stored at x = 5000 renders at the rim and its row is
+      byte-identical afterwards; a book at x = 1100 goes to 672 on a 900px window and back to
+      1100 at 1440._
+
+- [x] **The bottom edge can be resized** (decision 2). Put a grab handle on the bottom rail,
+      with a `ns-resize` cursor and a hover state in the `paper` register (settled decision
+      12). Dragging it sets the desk's height. Store the height as an app setting, next to
+      `cursorTrailEnabled` in `shared/src/schemas.ts`. Settings live in `data/`, which is
+      per-machine, so each screen keeps its own height. The desk's rendered height becomes
+      `max(viewport minimum, saved height, default-layout height)`. The last term is
+      `contentHeight` computed **only** from books with no saved position, so a fresh
+      library still grows the desk to fit its default layout.
+      ⚠️ **The handle can't be dragged above the lowest book** (its rotated footprint plus
+      the rim), or the hard edge would push books around. Stop at that point instead; never
+      move a book to make room.
+      ⚠️ The 3D surface and rim already follow the DOM rect every frame, so they follow the
+      resize without extra work. Check that the rim moves with the handle with no lag
+      frame.
+      ⚠️ It needs a keyboard path: the handle is focusable and ↑/↓ step the height (a larger
+      step with Shift). The list view is still the accessibility floor (settled decision
+      15), but a control that exists should be operable.
+      _Acceptance: dragging the handle down makes room and the page scrolls to it; dragging
+      it up stops at the lowest book; the height survives a restart; a book can then be
+      dragged into the new space and still stops at the new bottom edge; the handle works
+      from the keyboard._
+      _Done. `DeskResizeHandle` (a `separator`, ↑/↓ and Shift), setting `deskHeight` (0 = never
+      set). Verified live: grows with auto-scroll while held at the window's edge, stops at the
+      lowest book on the way up, keyboard steps 20/120px, survives a reload. **Deviation:** a
+      library arranged before M49 with no saved height keeps the height it grew to, taken once
+      at load (`legacyDeskHeight`) — the spec's "default-layout books only" would have clamped
+      every arranged book below the fold up into a viewport-high desk. Placed books hold the
+      desk open only as far as their own footprint, so the bottom stays hard._
+
+#### §C — A richer, more cinematic desk: shadows, fill, and the room under it
+
+Build this with §D, because the surface, the room and the shadows are judged together and
+calibrated once. **There's no lamp and no change of light direction** (decision 1): the
+key light stays over the left shoulder, and DESIGN.md and `FrontKeyLight` are unchanged.
+
+- [x] **A measurement gate before redesigning.** Record the Desk's p90 frame time with
+      about 30 books, on the Linux box **and** the Mac, before any change. Every option
+      below costs something per frame, and this number is what they are compared against.
+      _Acceptance: numbers in NOTES.md, with the method._
+      _Linux half done 2026-09-18 (RTX 3060 via headless ANGLE-Vulkan, 30 books, 1440×900):
+      p90 idle 2.2ms / drag 2.0 / scroll 1.8 at DPR 1; 2.5 / 2.2 / 2.0 at DPR 2. After §C:
+      1.6 / 1.8 / 1.7 and 1.9 / 1.9 / 2.0 — cheaper, because the shadow map is no longer
+      redrawn on idle frames. Method: `scripts/desk-frame-probe.js`. **The Mac half
+      is open** — the probe is there for it._
+- [x] **A richer fill, with the key light's direction unchanged.** Replace the flat ambient
+      light with a low `HemisphereLight` (warm from above, cooler from below), so the sides
+      of books away from the key light have shape instead of one flat tone. Optionally add
+      a faint vignette toward the desk's edges, either baked into §D's texture or as one
+      transparent overlay; never as post-processing, which is a second full-screen pass.
+      ⚠️ **Redo the π calibration** (`SceneLights.tsx` ⚠️) and measure the result off the
+      canvas as before. The middle of the desk stays at its token colour in every theme.
+      ⚠️ `SceneLights` is shared, so check the shelf and the opening still look the same.
+      The fold is unlit and isn't affected (§0).
+      _Acceptance: book sides and the rim show shape on their shaded faces; the colour
+      measured at the desk centre is within a stated tolerance of the token; the shelf and
+      the opening look unchanged or better._
+      _Done. `HemisphereLight` (sky 1.5 warm, ground ~0.8 cool) and a key light **solved** per
+      channel and per window size so the desk plane sums to π (`sceneLightMath.ts`, tested at
+      five window shapes — the old fixed pair only held for one). Measured off the canvas:
+      paper's desk centre is within 1/255 of its token (was within 2); ink sits +9…+12 above
+      its token, +2 on the pre-M49 +7…+10 (the material's specular lifting a near-black —
+      tolerance stated as "no more than 3/255 worse than before"). `FrontKeyLight` makes up
+      what a vertical face lost; the shelf measured unchanged (mean 2.2/255 paper, 1.2 ink).
+      No vignette on the desk (the floor carries the falloff)._
+- [x] **Shadows that match the books.** Four changes, applied in this order and measured
+      against the gate after each:
+      (1) Fit the key light's shadow frustum to the desk's visible rect rather than the
+      viewport plus a 300px margin, and raise the map to 2048².
+      (2) **Stop re-rendering the shadow map every frame.** Set `shadow.autoUpdate = false`
+      and set `needsUpdate` only while a book's position or lift is changing, while the
+      bottom edge is being resized, or when the turntable's tonearm moves. This is what pays
+      for (1).
+      (3) Soft filtering. ⚠️ Check which shadow-map types three **r185** supports before
+      choosing, because `PCFSoftShadowMap`'s status has changed across recent releases.
+      Otherwise use `VSMShadowMap` with `radius`/`blurSamples`. Retune `normalBias` at the
+      new resolution so the shadow meets the book.
+      (4) **A contact shadow under each book**: a transparent quad with a baked soft-rect
+      gradient, sized from the footprint and `bookThickness`, rotated with the book, and
+      faded as it lifts. This is what makes a book look like it rests on the desk; the cast
+      shadow supplies direction.
+      _Acceptance: at 1× and 2× DPR, no stair-stepping is visible on a book's shadow edge;
+      the shadow meets the book with no gap; lifting a book softens its shadow and moves
+      it further from the book; p90 frame time is within a stated budget of the gate's
+      number on both machines._
+      _Done, all four: frustum fitted to the desk's x-extent × the viewport (constant through a
+      scroll, so edges don't crawl), 2048² map; `manualShadows` on the Desk layer (the map is
+      redrawn only on frames where a caster moved — 0 redraws idle, measured); PCF with
+      `radius` 3 (r185 retired `PCFSoftShadowMap`, and `<Canvas shadows="percentage">` now
+      asks for PCF by name); `normalBias` 0.6; a soft-rect contact shadow per book that
+      widens, fades and slides along the light as it lifts. **Not visually judged this
+      session** (see NOTES.md) — the operator's eye is still owed on stair-steps at 1×/2×._
+- [x] **The room under the desk.** Today only the page's plain `--color-bg` shows around
+      the desk (`DeskPage.module.css`'s `3rem 1.5rem` padding and the header row), and the
+      canvas draws nothing there. Add a **floor plane below the desk** (a dark stained
+      floorboard or a woven rug, chosen by eye in the harness, from theme tokens), with a
+      soft falloff toward the viewport edges, and let the desk cast its shadow onto it.
+      That shadow is the depth cue that makes the desk look like furniture.
+      ⚠️ **The floor is further from the camera than the page**, so settled decision 14b's
+      1:1 mapping doesn't hold for it: a plane at depth D must be scaled by `(d + D) / d` to
+      fill the viewport. Size it with a pure function in `deskDepthMath.ts` and a test. It
+      is never a hit target, so it needs no DOM counterpart.
+      ⚠️ Because the floor is visible, the desk looks like it floats unless the rim reads as
+      solid (§D) and the desk's shadow on the floor is there. Judge the three together.
+      ⚠️ **The header row sits over the floor.** Check its contrast in every theme. If it
+      fails, the floor stays quiet under the header; the header doesn't get a new panel.
+      ⚠️ The 2D (lost-context) presentation gets a CSS equivalent on the page background: a
+      tone and gradient, no texture needed. The fallback should still look like the same
+      room.
+      _Acceptance: the desk looks like a piece of furniture standing in a room, in every
+      theme; the header text passes contrast; with `WEBGL_lose_context` forced, the 2D Desk
+      still has a distinct surrounding._
+      _Done: oak floorboards (`floorTexture.ts`, new `--desk-floor*` tokens), 220px down
+      (`FLOOR_DEPTH`, sized by `depthPlaneRect`, tested), a falloff centred toward the light,
+      and the desk's shadow on the floor as a soft rectangle thrown along the key light (not a
+      shadow-map caster — decisions.md). Header contrast measured on the rendered floor: worst
+      pixel 4.84:1 in paper (after lightening the paper floor and its seams), 9.48:1 in ink.
+      The 2D presentation gets the floor tone as a radial gradient; verified with a forced
+      `WEBGL_lose_context` and with reduced motion, both themes. **Floorboards were chosen
+      without the operator's eye** — the rug remains the alternative._
+
+#### §D — The wood, and a thick edge
+
+- [x] **A better board, still painted on a 2D canvas** (the reasoning in `woodTexture.ts`
+      still holds: no shader, and cheap to rebuild after a lost context). Add growth-ring
+      figure from a warped coordinate, 2–4 planks with seams and a little tone variation
+      between them, and pores and flecks. Use a larger tile (at least 1024 wide) and offset
+      it per plank, so a wide desk doesn't show a repeat. Bake a **roughness map** (and a
+      bump map if it earns its cost) from the same pass, so the key light's highlight breaks up
+      along the grain. Every colour still comes from `useDeskThemeColors`, and a new
+      token is added to `theme.css` where one is needed, never hard-coded.
+      ⚠️ The shelf plank shares this texture, so check the shelf as well.
+      _Acceptance: at 1× and 2× on a wide window, no repeat is visible; the desk reads as
+      wood in every theme; the shelf still matches the desk._
+      _Done 2026-12-08: `woodFigure.ts` (ring figure from a warped, cathedral-bent distance,
+      four 256px boards with seams and staggered end joints, pores, flecks) on a 2048×1024
+      tile, with R = height / G = roughness baked in the same pass and used as `bumpMap` +
+      `roughnessMap`. **Deviation:** painted in a Web Worker (`woodWorker.ts`), not on the main
+      thread — 2M px cost ~510ms per paint, ~320ms after a fused row painter, on the Desk's
+      first frame and every theme toggle; now 0 long tasks on a toggle (`useWood.ts` keeps the
+      old wood until the new arrives). The shelf gets one seamless board of the same figure
+      (a panel's seams across a plank read as a crack). New tokens `--desk-seam`,
+      `--desk-rim-grain`. Seen at 1× and 2×, both themes, desk and shelf. Desk-centre colour vs
+      the pre-§D reading: paper −0.4…0, ink +1.9 (within §C's stated 3/255)._
+- [x] **A chunky, detailed edge.** ⚠️ **Only material above `y = 0` can be seen.** The
+      camera hangs over the middle of the desk, so any face below the desk plane that
+      points outward faces away from it. A thick slab would look exactly like today's desk.
+      The extra detail therefore has to be a **raised, rounded moulding**, and §C's floor
+      shows the desk's outline and shadow around it. Replace the four
+      boxes with one profile (bullnose or ogee, about 18–24 wide and 10–14 tall as a
+      starting point, tuned by eye) swept around the rectangle with mitred corners and
+      enough segments to catch the light. Give it its own material with the grain running
+      along the rail. Its inner edge is §B's bound. No drei: build the sweep by hand or with
+      `ExtrudeGeometry`.
+      _Acceptance: the edge reads as a solid, rounded piece of wood in every theme; the
+      corners are clean; books clamp to its inner edge; a moving book still makes no
+      visible gap between the 3D book and its DOM hit target._
+      _Done 2026-12-08: `deskMoulding.ts` — an ogee (outer face, bullnose, flat, shoulder,
+      cove, 2px fillet at the inner foot) swept by hand around the inset rectangles, so the
+      corners mitre on the diagonals; rebuilt only when the desk changes size. Its own
+      material and rail texture, grain along each rail. `DESK_RIM_WIDTH/HEIGHT` 10×7 → 22×12,
+      so the clamp moved with it; the resize grip is now the rail's full 22px. Corners seen
+      clean at 2× in both themes; tests hold the inner foot on the bound, the mitre, and
+      winding. Book code is unchanged (only the bound moved), but **no drag was driven** this
+      session — the operator pass covers the "no gap" clause._
+
+#### §E — A notepad that looks like a notepad: a yellow legal pad
+
+- [x] **`Notepad3D`, on the turntable's pattern** (decision 3). It has a grey chipboard
+      backing board, a sheet stack of yellow legal paper with a visible page-block edge
+      (about 6–8px), and a **glued binding strip** across the top in the classic maroon or
+      red tape, with a faint perforation line just under it. The top sheet has pale blue
+      ruled lines, a **red double margin line** on the left, and a header band. The colours
+      are new theme tokens (`--notepad-paper`, `--notepad-rule`, `--notepad-margin`,
+      `--notepad-binding`). ⚠️ **Dark themes need their own yellow**: a dimmed, warm
+      yellow rather than bright legal-pad yellow, with the text colour chosen to pass
+      contrast on it. Check every theme, not just Paper.
+      The DOM `Notepad` stays the real writing surface (typing, IME, spellcheck, screen
+      readers). With `show3D`, its background and shadow drop out, as `BookObject` hides its
+      cover. Publish and the save status sit on the binding strip, in the `paper` register
+      (settled decision 12).
+      _Acceptance: at a glance it reads as a yellow legal pad in every theme; typed text
+      passes contrast on the paper._
+      _Done 2026-12-08: `Notepad3D.tsx` + `legalPad.ts`; tokens `--notepad-paper/-edge/-rule/
+      -margin/-binding/-binding-text/-backing/-text`, ink with a dimmed yellow (#574b27). The
+      sheet is painted from the DOM's **measured** layout, so the two can't drift. Contrast
+      measured on the rendered canvas: typed text 12.7:1 (paper) / 6.6:1 (ink); the binding's
+      label 7.6:1 / 8.5:1. `notepadTokens.test.ts` holds AA on the tokens. Publish is a
+      paper-register chip (`--control-bg`) on the tape; the outline variant alone would be
+      dark text on maroon. The pad moved to 44px from the corner to clear the new moulding._
+- [x] **Line the DOM text up with the 3D paper.** The top sheet sits h px above the desk.
+      Near the top-right corner, perspective moves it by `perspectiveSplay(h, offset, d)`,
+      which is about 9px for h = 8 on a wide window, and the text would visibly slide off
+      the ruled lines. So add a pure function to `deskDepthMath.ts` that projects the rect
+      of a plane at height h (a scale of `d / (d − h)` about the viewport centre), and apply
+      it to the DOM pad as a CSS transform, recomputed on resize. The textarea's
+      `line-height` must equal the ruled-line spacing after that scale.
+      _Acceptance: typed text sits on the 3D ruled lines to within a pixel, at two window
+      sizes; the textarea is still reachable by Tab and still announced by a screen reader._
+      _Done 2026-12-08: `raisedPlaneScale` / `projectRaisedRect` / `raisedPlaneTransform`
+      (tested against `perspectiveSplay`). Recomputed on resize **and scroll** (the camera is
+      fixed to the viewport, so a scroll moves the pad relative to the centre it scales
+      about), off an untransformed anchor element. Rendered rules vs the DOM's lines: worst
+      0.15px at 1440×900 and 0.13px at 1920×1080. The textarea is the same native element in
+      the same tab order and gained an `aria-label`; **Tab and a screen reader weren't driven**.
+      Known edge: a textarea scrolled past its height scrolls the text but not the 3D rules._
+- [x] **The 2D fallback gets the same look in CSS**: the yellow paper, blue rules and red
+      margin line, the binding strip as a pseudo-element, and a stacked-sheet edge from
+      layered shadows.
+      _Acceptance: with the context lost, the pad still clearly reads as a legal pad._
+      _Done 2026-12-08, seen under reduced motion (the same no-canvas path) in both themes;
+      a forced `WEBGL_lose_context` wasn't run for the pad._
+
+#### Build order (suggested)
+
+1. **§B.** It is small, doesn't depend on anything else, and fixes a real bug. It also
+   fixes the rim-inner-edge constant that §D then moves. The resize handle belongs on the
+   rail, so revisit how it looks once §D's moulding lands. *(Done with §D: the handle is the
+   rail's full 22px; the grip's look is unchanged.)*
+2. **§C with §D.** They share one calibration and one performance gate, and the floor, the
+   rim and the wood only make sense judged together.
+3. **§E.** It needs §C's contact shadows and §D's surface.
+4. **§A.** It is the largest item, it is gated on the harness, and it doesn't touch the
+   Desk. It can run in parallel with steps 1–3 if a second session picks it up.
+
+#### Verify
+
+- [ ] **Operator pass on the Mac and the Linux box, in every desk theme.** Save before and
+      after screenshots to NOTES.md. Things to check: books stop at every edge, and the
+      bottom edge resizes; the desk looks richer and stands in a room; shadows are soft and
+      meet the books; the wood and the edge look better; the notepad reads as a yellow legal
+      pad; and a page turn goes all the way over and stays in frame in spread and
+      single-page mode, in all three reading themes. The last one also
+      settles M27's open Verify: stutter, back-of-sheet material, and the `960` company.
+- [ ] **Floors that must not move:** reduced motion (no fold; the Desk is still usable);
+      lost context (`WEBGL_lose_context` falls back to 2D on the Desk and to `slide` in the
+      reader, and both look right); the list view is untouched (settled decision 15);
+      drag and drop still hit-test 1:1 (settled decision 14b); the p90 Desk frame time is
+      within budget on both machines.
+      _Linux after §D+§E (30 books, 1440×900, same probe as §C): p90 idle 1.7 / scroll 2.2ms
+      at DPR 1, 2.0 / 2.9 at DPR 2 — idle flat, scroll up to +0.9ms on §C's numbers. Stated
+      budget: p90 ≤ 3ms at both DPRs. The Mac half is still open._
+
 ---
 
 ## Parked (post-v1.5) — recorded so they aren't relitigated

@@ -115,6 +115,32 @@ Two structural notes that look like they could be simplified and cannot:
   knowing which one is on. Dark themes then need the *inverse* treatment, not the same
   one at lower contrast — see `backOfSheet` and `sheenScale`.
 
+### The turn (M49 §A) — the candidate model, not yet in the reader
+
+Built 2026-09-18 in the pure geometry and the harness; the reader still turns with the M27
+hinge until the operator's harness verdict (TASKS.md M49 §A). Rulings: decisions.md
+2026-09-18 "M49 built".
+
+- **A rotation about the spine on top of the cone** (Hong, Stein & Lorincz 2006).
+  `ConeFold.theta` turns the curled sheet rigidly about the binding: a point `a` from the
+  spine at height `lift` goes to `a cos θ − lift sin θ` at `a sin θ + lift cos θ`. Absent
+  or 0 is the M27 cone bit for bit. `ConeFold.rise` keeps only that share of the height the
+  rotation adds, which leaves the ground projection alone (decision 4).
+- **The turn travels, the cone only curls.** `computeTurnFold` hands the cone a virtual drag
+  (the pointer's height on the page, pulled in from the lens's edge by at most
+  `curl · arcTarget`) and solves θ by bisection so the anchor lands under the pointer. The
+  curl lets go after `relaxFrom · π`; at θ = π it is gone, so the landing is the flat leaf
+  on its own mirror at zero height, and nothing about the roll's size has to shrink.
+- **In frame by construction.** `fitTurnToFrame` sizes `rise` and `curl` for a layout so
+  the whole sheet stays inside the viewport at every θ. Under the Desk camera that is ~80px
+  of rise windowed and ~15px in immersive (NOTES.md "M49").
+
+| Knob | Default | Effect |
+|---|---|---|
+| `rise` | per layout (`fitTurnToFrame`) | Share of the rotation's height kept. 1 is a rigid page. |
+| `curl` | 0.9, capped per layout | The cone's virtual travel, × `arcTarget`. 0 is a rigid turn. |
+| `relaxFrom` | 0.55 | Fraction of the turn after which the curl lets go. |
+
 ---
 
 ## 2. What the operator wants next, and what each item actually costs
@@ -314,6 +340,20 @@ These are tests, not aspirations. `web/src/reader/pageFold.test.ts`:
   fold shipped with; see §6.
 - **"keeps peelDir and creaseDir a right-handed orthonormal pair"** — flipping the sign
   mirrors every band.
+
+And for the turn (M49 §A), `pageCone.test.ts` "the turn as an input to the cone" and
+"computeTurnFold", plus `foldMesh.test.ts` "a turned sheet":
+
+- **"is exactly the M27 cone at theta = 0, bit for bit"** — the turn is additive.
+- **"keeps both spine corners within a pixel"** at θ ∈ {π/4, π/2, 3π/4, π}, rigid and
+  flattened — the rotation's axis *is* the binding.
+- **"lands the anchor under the pointer the hinge can honour, at every angle of the turn"**
+  — the same promise as the cone's, now carried by the solve.
+- **"lands pixel-identical on the facing leaf"** — θ = π exactly, every point on its mirror,
+  lift under 0.01px. (Geometry only: the back face's `BACK_LIFT` wash still differs from the
+  page underneath — see NOTES.md "M49".)
+- **"keeps the projected sheet, curl and all, inside the viewport through a whole turn"** at
+  the four measured layouts — decision 4 as a test.
 
 And one that is not a test yet and must become one (step 3, 2026-08-03):
 

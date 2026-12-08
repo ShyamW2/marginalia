@@ -9961,3 +9961,235 @@ produced real audio samples.
 - M47's own Verify bullet names a CI-built installer on a genuinely clean machine as the
   acceptance bar. What ran this session (above) is real and thorough but is not that —
   logged as still-open in TASKS.md rather than checked off.
+
+## M49 — §B, §C, and §A up to its gate — 2026-09-18
+
+Choices and deviations are in decisions.md 2026-09-18 "M49 built". This is the evidence.
+
+### How it was driven
+
+Nothing here touched the operator's library. A **second, isolated stack** ran beside it:
+`MARGINALIA_DATA_DIR=<scratch> PORT=5195 npx tsx src/index.ts` from `server/`, and Vite on
+5193 through a scratch config that spreads `web/vite.config.ts` and overrides only `port`
+and the `/api` proxy target. 30 books came from
+`COUNT=30 MARGINALIA_URL=http://localhost:5195 NODE_PATH=$PWD/node_modules node
+../scripts/testing/gen-and-import-epubs.cjs` (it needs `server/`'s `adm-zip`, hence
+`NODE_PATH`), plus `fixtures/alice-in-wonderland.epub` for the reader.
+
+Browser: the cached Playwright Chromium on the RTX 3060 with the 2026-08-03 flags
+(`--headless=new --no-sandbox --use-angle=vulkan …`). The renderer string was confirmed:
+`ANGLE (NVIDIA, Vulkan 1.4.303 (… GeForce RTX 3060 …))`.
+
+Three things about this environment that the next session should not rediscover:
+- **Desk drags need paced moves.** `page.mouse.move` in a tight loop never lets motion
+  recognise a drag: the gesture reads as a click and *opens the book*. `{ steps: 2 }` plus
+  ~16ms between moves works. Moves to negative coordinates (outside the window) never
+  arrive, and neither does the release that follows them: drag to the window's edge instead,
+  in a viewport tall enough to show the whole desk.
+- **On the headless Vulkan GPU the fold's sheet renders black** — the M27 hinge as much as
+  the new turn — while the Desk, shelf and turntable render correctly. On SwiftShader
+  (`--no-sandbox` only) the sheet renders its page. Use SwiftShader for pixel checks of the
+  fold. (SwiftShader, for its part, dropped the harness's pointer capture partway through
+  a slow drag.)
+- **The session could not view images.** The image viewer's tool hook timed out for the
+  whole second half of the session, so everything below after "§C" is measured, not looked
+  at. **No screenshot of the new desk, floor, shadows or turn was reviewed by eye.** The
+  Verify's operator pass is doing real work here, not rubber-stamping.
+
+### §B
+
+- `clampToDesk` pushes, released, against the rim: left −0.00, right 0.00, top −0.00, bottom
+  0.00, all four corners ≤ 0.14px (measured from the element's own `DOMMatrix`, rotations
+  −3° to +4°). Mid-drag the element pokes 3.4–5.3px past the rim, which is the drag state's
+  `scale: 1.04` on the DOM hit target only.
+- **The book element was 256px tall around a 252px cover** — the cover `<img>` was inline,
+  so it sat on a text baseline with a 4px descender gap under it. The hit target reached
+  past the book, and CSS rotated it about a point 2px below the one `DeskScene3D` yaws the
+  3D book about. Fixed with a flex wrapper (`.coverArt`); now 168×252 at every level.
+- A row PUT to x = 5000 renders 9.9px from the right edge (the rim is 10; the 0.1 is the
+  rotated box's rounding) and reads back byte-identical after two resizes. A book stored at
+  x = 1100: 1100 at 1440px, 672 at 900px (exactly `850 − 10 − 168`), 1100 again at 1440px.
+- The handle: 2997 → 3799px while held 5px above the window's bottom edge for 800ms (the page
+  scrolled 2253 → 3019 with it); dragged far up it stopped at 2847, the lowest book's rotated
+  footprint plus the rim; ↓ +20, Shift+↓ +120, ↑ −20, and repeated ↑ stops at the same 2847;
+  the handle stays in view; the saved height survived a reload.
+- A drop onto the turntable's corner (the deck sits bottom-left) opened the book listening,
+  as it should — that is the one "no PUT" a first run of the corner test reported.
+
+### §C — the measurement gate (Linux)
+
+Method: `scripts/desk-frame-probe.js`, injected before load. It times every
+`requestAnimationFrame` callback grouped by frame, with `gl.finish()` inside the timed
+region, so the figure is CPU + GPU. 30 books, 1440×900, paper theme; *idle* is 4s untouched,
+*drag* is a book dragged in circles for ~5s, *scroll* is 120 wheel steps down and back.
+
+| | idle p90 | drag p90 | scroll p90 |
+|---|---|---|---|
+| before M49, DPR 1 | 2.2ms | 2.0ms | 1.8ms |
+| after §B+§C, DPR 1 | **1.6ms** | **1.8ms** | **1.7ms** |
+| before M49, DPR 2 | 2.5ms | 2.2ms | 2.0ms |
+| after §B+§C, DPR 2 | **1.9ms** | **1.9ms** | **2.0ms** |
+
+Cheaper despite a 4× shadow map and a floor, because an idle Desk no longer redraws the map.
+Counted directly (non-null `bindFramebuffer` calls): **0** in 2s idle, 25 while a hovered book
+lifts and settles, **0** once it has, 31 over 2s with the turntable engaged. Budget for the
+Verify: "no worse than before" on both machines. **The Mac half is not taken.** (DPR 2 in
+headless runs at a 50ms cadence, i.e. the capture path is slow; the per-frame cost above is
+unaffected.)
+
+### §C — colour, contrast, fallback
+
+- Desk centre, median of a 60×60 empty patch against `--desk-surface`: paper **+1/0/−1**
+  after (was 0/−1/−2); ink **+9/+10/+12** after (was +7/+9/+10). Ink sits above its token
+  even before M49: the material's specular lifts a near-black, and the solved key light is a
+  little stronger than the old one. Stated tolerance: within 3/255 of the pre-M49 reading.
+- The shelf under the old lights vs the new: mean |Δ| 2.2/255 (paper), 1.2 (ink). One strip
+  differed by a hue swap, blue-grey to brown, which no light change produces: a spine whose
+  palette resolved at a different moment in the two shots.
+- Heading over the 3D floor, every pixel of the header band except the glyphs: first pass
+  worst **3.5:1** in paper (on board seams; AA-large only). The paper floor and its seams
+  were lightened (`#c2b194`, seam `#a39174`): worst **4.84:1**, median 6.53. Ink: worst
+  9.48:1.
+- Forced `WEBGL_lose_context`, and separately `prefers-reduced-motion`: the page around the
+  2D desk is the floor tone in both themes — paper (188,172,144) around a (250,247,240) desk,
+  ink (19,17,14) around (33,31,28) — and the resize handle is there in both.
+- Shadow edge, traced row by row along one isolated book's right side, before vs after:
+  residual 0.35px → 0.23px, penumbra 5.2 → 5.8px. **Weak evidence** — the darkest pixel in
+  the window changed too, so the two traces may not be the same edge.
+
+### §A — the looming (decision 4's measurement)
+
+The reader's `.pageClip` card, measured live with Alice at three window sizes (1470×956 is the
+MacBook Air's default):
+
+| window | spread, windowed | single, windowed | immersive (both modes) |
+|---|---|---|---|
+| 1470×956 | 1354×807 at (36, 73) | 754×807 at (336, 73) | 1392×926 at (17, 13) |
+| 1440×900 | 1354×751 at (21, 73) | 754×751 at (321, 73) | 1362×870 at (17, 13) |
+| 1920×1080 | 1354×931 at (261, 73) | 754×931 at (561, 73) | 1554×1050 at (161, 13) |
+
+Projected through `deskViewFrame` for a `next` turn grabbed at mid-edge (overflow = px a
+lifted point goes past the viewport beyond where its ground position already is; for a
+single-page turn, whose landing is off-screen anyway, vertical only):
+
+| window | layout | leaf | camera d | rigid θ=90° overflow px | maxTurnRise | = rise px | M27 hinge overflow px | θ turn (rise=k, default curl) overflow px | fitTurnToFrame rise px / curl | fitted overflow px | fit ms |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1470×956 | spread windowed | 677×807 | 860 | 1422 | 0.195 | 132 | 39 | 32 | 79 / 0.49 | 0.6 | 20.0 |
+| 1470×956 | single windowed | 754×807 | 860 | 2797 | 0.175 | 132 | 56 | 39 | 79 / 0.42 | 0.6 | 11.7 |
+| 1470×956 | spread immersive | 696×926 | 860 | 1956 | 0.035 | 24 | 120 | 51 | 15 / 0.07 | 0.5 | 6.3 |
+| 1470×956 | single immersive | 1392×926 | 860 | 400085999522 | 0.017 | 24 | 183 | 74 | 15 / 0.05 | 0.5 | 6.0 |
+| 1440×900 | spread windowed | 677×751 | 810 | 1846 | 0.195 | 132 | 40 | 32 | 79 / 0.49 | 0.6 | 8.1 |
+| 1440×900 | single windowed | 754×751 | 810 | 5003 | 0.175 | 132 | 56 | 39 | 79 / 0.42 | 0.6 | 7.2 |
+| 1440×900 | spread immersive | 681×870 | 810 | 2294 | 0.036 | 24 | 119 | 50 | 15 / 0.07 | 0.5 | 6.0 |
+| 1440×900 | single immersive | 1362×870 | 810 | 353969999550 | 0.018 | 24 | 171 | 69 | 15 / 0.05 | 0.5 | 6.5 |
+| 1920×1080 | spread windowed | 677×931 | 972 | 999 | 0.195 | 132 | 38 | 31 | 79 / 0.49 | 0.6 | 6.0 |
+| 1920×1080 | single windowed | 754×931 | 972 | 1542 | 0.175 | 132 | 54 | 38 | 79 / 0.42 | 0.6 | 8.3 |
+| 1920×1080 | spread immersive | 777×1050 | 972 | 2087 | 0.031 | 24 | 136 | 57 | 15 / 0.06 | 0.5 | 5.7 |
+| 1920×1080 | single immersive | 1554×1050 | 972 | 512243999460 | 0.016 | 24 | 210 | 84 | 15 / 0.04 | 0.5 | 6.3 |
+
+Reading it:
+- **A rigid turn is impossible in frame.** At θ = 90° a rigid page overflows by 1,000–5,000px
+  windowed, and in single-page immersive its outer edge rises above the camera itself.
+- **Today's hinge already fails decision 4's bar**, by 38–56px windowed and 119–210px
+  immersive, mostly from `HINGE_ARC_CURVE`'s 2.2× starting arc.
+- **The binding margin is the card's top edge**, 13px from the window in immersive. Whatever
+  the camera distance, a point near that edge can rise only as far as its splay stays inside
+  13px, which is why a farther camera (option a) buys nothing: it shrinks the growth that
+  shows the rise at the same rate as it shrinks the looming.
+- `fitTurnToFrame` (60% of the flat-sheet budget to the rotation, the rest to the curl) keeps
+  every layout within 0.6px: windowed gets 79px of rise and about half the curl, immersive
+  15px and 5–8% of it. 6–20ms per layout, so once per layout rather than per frame.
+
+### §A — the harness
+
+`harness/pageCone.html?model=cone&sheet=turn` (toggle live in the panel). Driven on the GPU
+with the controls hidden (so the stage is fully in the window): a mid-edge drag across the
+spread solved θ = 37.6°, 72.4°, 105.9°, 137.4° at 20/45/70/90% of the way, fit rise 0.090
+(the stage sat 34px from the top) and curl 0.34, and the release landed at exactly θ = π.
+Not judged by eye (see above) — **the operator's verdict is the gate.**
+
+Found for the reader wiring: the back face is always washed `BACK_LIFT` (34%) toward paper,
+so a landed sheet's text is lighter than the page it lands on. M27's landing has the same
+property, and the "invisible unmount" claim in its comments is true only on light paper
+where the wash is slight.
+
+### Not done, and why
+
+- §A's reader wiring and PAGE_CURL §2c re-read: gated on the harness verdict.
+- §C's Mac frame-time half: needs the Mac (`desk-frame-probe.js` is ready).
+- The Verify: the operator's pass, which this session could not substitute for.
+- `App.test.tsx`'s "`q` closes the Scan" fails under full-suite load (1.02s against its
+  timing) and passes alone, 3 of 3; it touches nothing M49 changed.
+
+## M49 §D and §E — the wood, the moulding, the legal pad — 2026-12-08
+
+Choices are in decisions.md 2026-12-08 "M49 §D and §E built". This is the evidence.
+
+### How it was driven
+
+The same isolated stack as 2026-09-18 (scratch `MARGINALIA_DATA_DIR`, server on 5195, Vite on
+5193 through a throwaway config spreading `web/vite.config.ts`); the operator's own `pnpm dev`
+on 5173/5175 was running and was left alone. 12 generated books, then 30 for the frame gate.
+Cached Playwright Chromium 1234 with the Vulkan flags. **This session could view images**, so
+unlike 2026-09-18 everything below was looked at as well as measured — including §C's floor and
+shadows, which appear in every Desk screenshot and looked right (soft contact shadows meeting
+the books, the floor and the desk's shadow on it reading as a room).
+
+### §D — the board
+
+- **Paint cost**, in the browser, per board tile (2048×1024): 510ms per-pixel → 320ms fused row
+  painter → **0 main-thread long tasks on a theme toggle** once moved to `woodWorker.ts`
+  (PerformanceObserver `longtask`, 2.5s after the toggle). Rail tile 17ms, plank 65ms.
+- **Seen at 1× and 2×, 1440 wide**, paper and ink: rings, seams, staggered end joints, fine fibre,
+  no visible repeat. Two artefacts found by eye and fixed: grit-like white specks on paper
+  (flecks clipping to white; now a local lift of the figure) and dust-like specks on ink (the
+  same, toward white).
+- **Desk-centre colour**, mean over a 450×400 empty patch, against the pre-§D screenshot:
+  paper (236.0, 227.8, 211.2) vs (236.4, 227.9, 210.9) before; ink (51.2, 48.2, 43.8) vs (49.3,
+  46.3, 42.0), so +1.9. The first ink pass was +2.9…+3.0, right at §C's 3/255; raising the
+  roughness map's mean from ~0.76 to ~0.83 (the old flat 0.82) brought it back.
+- **Shelf**: the first pass put an end joint and a seam across the plank; it now uses one
+  seamless board of the same figure. Seen in both themes.
+
+### §D — the moulding
+
+- Ogee, 22 wide × 12 tall. Top-right corner seen at 2× in both themes: clean mitre, the profile
+  catching the light along the rail, grain along each rail.
+- `deskBounds.test.ts` (36 cases) passes unchanged with the wider rim; `deskMoulding.test.ts`
+  holds the inner foot on the bound, the mitre (to 1e-3, float32), winding, and grain direction.
+- Pre-existing, not §D's: a dotted white line down the left edge of a black book in ink, present
+  in the pre-§D screenshot too (the book's own geometry/material, not investigated).
+
+### §E — the legal pad
+
+- **Line alignment.** Expected rule y from the DOM (the scaled textarea's rect + (k+1)·L − 4,
+  times the scale) against the centroid of each blue run in the rendered canvas, nine rules:
+  worst **0.15px at 1440×900** (scale 1.0100) and **0.13px at 1920×1080** (scale 1.0083). Without
+  the transform the error would be (scale − 1) × the distance from centre: ~2–3px here.
+- **Rendered colours.** Paper pad (249, 238, 162) vs token (248, 237, 160); ink pad (91, 79, 47)
+  vs (87, 75, 39). Contrast on the rendered pixels: typed text 12.7:1 / 6.6:1; binding label
+  7.6:1 / 8.5:1.
+- **2D fallback** seen under reduced motion in both themes (tape, rules, red margin, header
+  band, perforation, stacked edge, typed text on the rules). A forced `WEBGL_lose_context` was
+  not run for the pad.
+- Known edge: a textarea scrolled past its height scrolls its text but not the 3D rules (in 2D
+  the rules scroll with the text, `background-attachment: local`).
+
+### Frame gate (Linux, 30 books, 1440×900, `desk-frame-probe.js`)
+
+| | idle p90 | scroll p90 |
+|---|---|---|
+| after §C, DPR 1 | 1.6ms | 1.7ms |
+| after §D+§E, DPR 1 | 1.7ms | 2.2ms |
+| after §C, DPR 2 | 1.9ms | 2.0ms |
+| after §D+§E, DPR 2 | 2.0ms | 2.9ms |
+
+Scroll costs more because a scroll moves the desk, which redraws the shadow map with the
+moulding and the pad as casters. Budget stated: p90 ≤ 3ms at both DPRs.
+
+### Not done this session
+
+- No book drag was driven (the "no gap between the 3D book and its hit target" clause), and
+  Tab and a screen reader weren't driven to the textarea. Both are unchanged code paths, but
+  they are unverified.
+- The Mac frame numbers, and the operator's Verify pass on both machines.
