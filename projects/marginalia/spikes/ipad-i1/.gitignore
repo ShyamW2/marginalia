@@ -1,0 +1,11 @@
+node_modules/
+dist/
+# The bench copy is the operator's real library (scrubbed of keys, still personal). Never commit.
+public/bench/
+bench/out/
+ios/App/App/public/
+ios/App/App/capacitor.config.json
+ios/App/build/
+ios/DerivedData/
+xcuserdata/
+public/fixtures/

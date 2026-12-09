@@ -1,0 +1,12 @@
+{
+  "appId": "dev.marginalia.spike.i1",
+  "appName": "Marginalia Spike",
+  "webDir": "dist",
+  "server": {
+    "allowNavigation": ["*"]
+  },
+  "ios": {
+    "webContentsDebuggingEnabled": true,
+    "contentInset": "never"
+  }
+}

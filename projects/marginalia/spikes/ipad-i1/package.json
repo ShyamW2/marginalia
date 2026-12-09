@@ -1,0 +1,26 @@
+{
+  "name": "marginalia-ipad-spike-i1",
+  "private": true,
+  "type": "module",
+  "description": "M50 / IPAD.md I1: throwaway Capacitor shell answering the four gate questions. Not part of the pnpm workspace; delete after M50.",
+  "scripts": {
+    "bench:mac": "PATH=/opt/homebrew/opt/node@20/bin:$PATH sh -c '../../server/node_modules/.bin/tsx bench/trace.ts && node bench/replay-mac.mjs'",
+    "fixtures": "mkdir -p public/fixtures && cp ../../fixtures/alice-in-wonderland.epub ../../fixtures/pdf-renderer-sample.pdf public/fixtures/",
+    "build": "npm run fixtures && vite build",
+    "sync": "npm run build && cap sync ios",
+    "open": "cap open ios",
+    "sim": "sh scripts/sim.sh"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/ios": "^9.1.1",
+    "@sqlite.org/sqlite-wasm": "3.54.1-build1",
+    "epubjs": "^0.3.93",
+    "pdfjs-dist": "^6.3.289"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.1.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}

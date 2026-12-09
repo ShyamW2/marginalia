@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Marginalia · M50 spike</title>
+  <style>
+    :root { color-scheme: light dark; --fg:#222; --muted:#777; --bg:#f6f3ec; --card:#fffdf8; --line:#e2dccf; --ok:#3d7a4a; --bad:#a3423a; --accent:#8a6a3a; }
+    @media (prefers-color-scheme: dark) { :root { --fg:#e8e2d6; --muted:#9a9184; --bg:#1d1b18; --card:#26231f; --line:#3a352e; --ok:#7fbf8a; --bad:#e08a80; --accent:#d2a96a; } }
+    * { box-sizing: border-box; }
+    body { margin:0; padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left));
+           font: 15px/1.45 -apple-system, system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+    h1 { font: 600 20px/1.2 ui-serif, Georgia, serif; margin: 0 0 4px; }
+    h2 { font: 600 17px/1.2 ui-serif, Georgia, serif; margin: 0 0 8px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 14px 0; }
+    button, input, select { font: inherit; }
+    button { min-height: 40px; padding: 6px 14px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); margin: 3px 4px 3px 0; }
+    button.primary { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+    button:active { opacity: .6; }
+    input[type=text], input[type=number], select { min-height: 40px; padding: 4px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+    input[type=text] { width: min(100%, 360px); }
+    ol { margin: 6px 0 10px 18px; padding: 0; } li { margin: 2px 0; }
+    pre { white-space: pre-wrap; word-break: break-word; font: 12px/1.4 ui-monospace, Menlo, monospace; background: var(--bg); border-radius: 8px; padding: 8px; max-height: 320px; overflow: auto; margin: 8px 0 0; }
+    table { border-collapse: collapse; font: 13px ui-monospace, Menlo, monospace; margin-top: 8px; }
+    td, th { border-bottom: 1px solid var(--line); padding: 4px 10px 4px 0; text-align: right; } th:first-child, td:first-child { text-align: left; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+    .ok { color: var(--ok); font-weight: 600; } .bad { color: var(--bad); font-weight: 600; }
+    #viewer { position: relative; height: 62vh; border: 1px solid var(--line); border-radius: 8px; background: #fbf8f1; margin-top: 8px; overflow: hidden; }
+    #callout { position: fixed; display: none; z-index: 50; background: var(--fg); color: var(--bg); border-radius: 9px; padding: 4px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+    #callout button { background: transparent; color: inherit; border: 0; margin: 0; }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+    .two img, .two canvas { width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+    .obs { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1>Marginalia · M50 gate spike</h1>
+  <div class="muted">IPAD.md I1. Throwaway. Each probe records numbers below; copy them into NOTES.md "M50".</div>
+  <div id="env" class="muted" style="margin-top:6px">…</div>
+  <div class="row" style="margin-top:8px">
+    <button class="primary" data-act="copy-md">Copy results (markdown)</button>
+    <button data-act="copy-json">Copy results (JSON)</button>
+    <button data-act="clear-results">Clear results</button>
+  </div>
+
+  <section id="p1">
+    <h2>1 · OPFS durability</h2>
+    <ol class="muted">
+      <li><b>Request persistence</b>, then <b>Write 50 MB</b>, then <b>Verify</b> once (baseline).</li>
+      <li>Force-quit the app (app switcher, swipe up). Relaunch → Verify, note "after force-quit".</li>
+      <li>Reboot the iPad. Relaunch → Verify, note "after reboot".</li>
+      <li><b>Fill disk</b> to the floor, wait a few minutes (optionally reboot), Verify "after pressure", then <b>Release</b>.</li>
+    </ol>
+    <div class="row">
+      <button data-act="persist">Request persistence</button>
+      <button class="primary" data-act="dur-write">Write 50 MB</button>
+      <select id="verify-note">
+        <option>baseline</option><option>after force-quit</option><option>after reboot</option>
+        <option>after pressure</option><option>after pressure + reboot</option><option>other</option>
+      </select>
+      <button class="primary" data-act="dur-verify">Verify</button>
+    </div>
+    <div class="row">
+      <span class="muted">Storage pressure: leave</span>
+      <input id="leave-mb" type="number" value="500" min="100" step="100" style="width:90px" />
+      <span class="muted">MB free</span>
+      <button data-act="ballast-fill">Fill disk</button>
+      <button data-act="ballast-release">Release</button>
+      <button data-act="disk">Disk info</button>
+    </div>
+    <pre id="p1-out">—</pre>
+  </section>
+
+  <section id="p2">
+    <h2>2 · WASM SQLite speed</h2>
+    <div class="muted">Replays the SQL that scan, search and context assembly ran on the Mac (bench/trace.ts), on OPFS and in memory.</div>
+    <div class="row"><button class="primary" data-act="bench">Run bench</button><span id="bench-meta" class="muted"></span></div>
+    <div id="bench-table"></div>
+    <pre id="p2-out">—</pre>
+  </section>
+
+  <section id="p3">
+    <h2>3 · epub.js and pdf.js in WKWebView</h2>
+    <div class="row">
+      <button class="primary" data-act="epub-transports">Run transports (fixture)</button>
+      <label class="muted">or a real book <input id="epub-file" type="file" accept=".epub,application/epub+zip" /></label>
+    </div>
+    <div class="row">
+      <button data-act="prev">‹ Prev</button><button data-act="next">Next ›</button>
+      <button data-act="highlight">Highlight test</button>
+      <button class="primary" data-act="snapshot">Page snapshot</button>
+      <button data-act="pdf">Render PDF</button>
+    </div>
+    <div id="viewer"></div>
+    <div class="two">
+      <div><div class="muted">snapshot (real pageSnapshot.ts)</div><img id="snap" alt="" /></div>
+      <div><div class="muted">pdf.js page 1</div><canvas id="pdf"></canvas></div>
+    </div>
+    <div class="muted" style="margin-top:8px">Select text in the book: our callout should appear. Then answer:</div>
+    <div class="obs" data-probe="render">
+      <span>Selection handles appear and can be dragged</span><span data-obs="selection-handles"></span>
+      <span>Our callout appears on selection</span><span data-obs="callout"></span>
+      <span>iOS's own edit menu also appears (conflict)</span><span data-obs="native-menu"></span>
+      <span>Highlight from our callout paints</span><span data-obs="callout-highlight"></span>
+      <span>Snapshot matches the live page (not 2x, not banded)</span><span data-obs="snapshot-fidelity"></span>
+    </div>
+    <pre id="p3-out">—</pre>
+  </section>
+
+  <section id="p4">
+    <h2>4 · Memory: the real app</h2>
+    <div class="muted">Loads the real UI from the Mac's dev server (Tailscale). A spike badge, bottom-left, leads back here.
+      Every page load is logged natively; a <b>reload</b> you did not cause is a WebContent memory kill.</div>
+    <div class="row" style="margin-top:6px">
+      <input id="mac-url" type="text" placeholder="http://your-mac.tailnet.ts.net:5173" />
+      <button class="primary" data-act="open-real">Open the real app</button>
+    </div>
+    <div class="row"><button data-act="loads">Show load log</button><button data-act="clear-loads">Clear load log</button><button data-act="disk">Memory + disk</button></div>
+    <div class="obs" data-probe="memory">
+      <span>Desk (3D) opens and stays up</span><span data-obs="desk"></span>
+      <span>Shelf view opens and stays up</span><span data-obs="shelf"></span>
+      <span>Page turn (curl) works, no reload</span><span data-obs="page-turn"></span>
+      <span>Highlight + callout in the real reader</span><span data-obs="real-highlight"></span>
+      <span>Real page snapshot looks right (not 2x / banded)</span><span data-obs="real-snapshot"></span>
+    </div>
+    <pre id="p4-out">—</pre>
+  </section>
+
+  <div id="callout"><button data-act="callout-hl">Highlight</button></div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
