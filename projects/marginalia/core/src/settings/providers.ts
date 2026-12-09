@@ -19,6 +19,7 @@ interface ProfileRow {
   anthropic_model: string;
   claude_agent_model: string;
   codex_model: string;
+  chatgpt_model: string;
   openai_base_url: string;
   openai_model: string;
   openai_context_tokens: string;
@@ -36,6 +37,7 @@ function rowToProfile(db: Db, row: ProfileRow): ProviderProfile {
     anthropicApiKey: secrets.get(db, row.id, "anthropicApiKey"),
     claudeAgentModel: row.claude_agent_model,
     codexModel: row.codex_model,
+    chatgptModel: row.chatgpt_model,
     openaiBaseUrl: row.openai_base_url,
     openaiModel: row.openai_model,
     openaiApiKey: secrets.get(db, row.id, "openaiApiKey"),
@@ -91,6 +93,7 @@ export function createProviderProfile(
     anthropic_model: body.anthropicModel ?? "",
     claude_agent_model: body.claudeAgentModel ?? "",
     codex_model: body.codexModel ?? "",
+    chatgpt_model: body.chatgptModel ?? "",
     openai_base_url: body.openaiBaseUrl ?? "",
     openai_model: body.openaiModel ?? "",
     openai_context_tokens: String(body.openaiContextTokens ?? 32768),
@@ -101,11 +104,11 @@ export function createProviderProfile(
     // The key columns are NOT NULL with a '' default; the Secrets seam fills them.
     db.prepare(
       `INSERT INTO provider_profiles
-         (id, name, provider, anthropic_model, claude_agent_model, codex_model,
+         (id, name, provider, anthropic_model, claude_agent_model, codex_model, chatgpt_model,
           openai_base_url, openai_model, openai_context_tokens,
           created_at, updated_at)
        VALUES
-         (@id, @name, @provider, @anthropic_model, @claude_agent_model, @codex_model,
+         (@id, @name, @provider, @anthropic_model, @claude_agent_model, @codex_model, @chatgpt_model,
           @openai_base_url, @openai_model, @openai_context_tokens,
           @created_at, @updated_at)`,
     ).run(row);
@@ -124,6 +127,7 @@ const UPDATE_FIELD_TO_COLUMN: Record<Exclude<keyof UpdateProviderProfileBody, Se
   anthropicModel: "anthropic_model",
   claudeAgentModel: "claude_agent_model",
   codexModel: "codex_model",
+  chatgptModel: "chatgpt_model",
   openaiBaseUrl: "openai_base_url",
   openaiModel: "openai_model",
   openaiContextTokens: "openai_context_tokens",
@@ -232,6 +236,9 @@ function isProfileConfigured(profile: ProviderProfile | null): boolean {
   if (profile.provider === "anthropic") return Boolean(profile.anthropicApiKey);
   if (profile.provider === "claude-agent") return true; // uses local Claude Code login
   if (profile.provider === "codex-cli") return true; // uses local `codex login`
+  // Signed in or not is the host's to know (the Keychain), not the profile's;
+  // a signed-out call fails with a "sign in" message, like a revoked key.
+  if (profile.provider === "chatgpt-signin") return Boolean(profile.chatgptModel);
   return Boolean(profile.openaiBaseUrl && profile.openaiModel);
 }
 

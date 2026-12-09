@@ -45,6 +45,7 @@ const DEFAULT_PROFILE: ProviderProfile = {
   anthropicApiKey: "",
   claudeAgentModel: "claude-sonnet-5",
   codexModel: "",
+  chatgptModel: "",
   openaiBaseUrl: "",
   openaiModel: "",
   openaiApiKey: "",

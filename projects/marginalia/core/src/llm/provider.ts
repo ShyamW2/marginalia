@@ -101,7 +101,7 @@ export interface PlanLimits {
 }
 
 export interface LLMProvider {
-  readonly id: "anthropic" | "openai-compatible" | "claude-agent" | "codex-cli";
+  readonly id: "anthropic" | "openai-compatible" | "claude-agent" | "codex-cli" | "chatgpt-signin";
   capabilities(): { contextTokens: number; supportsCaching: boolean };
   stream(req: LLMStreamRequest): AsyncIterable<{ text: string }>;
   extract<T>(req: LLMExtractRequest<T>): Promise<T>;

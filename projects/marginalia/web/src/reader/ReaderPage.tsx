@@ -168,7 +168,7 @@ export function ReaderPage({
     fetch("/api/settings")
       .then((res) => (res.ok ? (res.json() as Promise<Settings>) : null))
       .then((settings) => {
-        setSpreadMode(settings?.spreadMode ?? "single");
+        setSpreadMode(settings?.spreadMode ?? "auto");
         setReaderPaneWidth(settings?.readerPaneWidth ?? 0);
       })
       .catch(() => {

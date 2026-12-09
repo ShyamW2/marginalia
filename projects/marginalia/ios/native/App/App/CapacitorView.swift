@@ -18,5 +18,6 @@ class MarginaliaBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(KeychainPlugin())
         bridge?.registerPluginInstance(OpenedFilesPlugin())
         bridge?.registerPluginInstance(VaultPlugin())
+        bridge?.registerPluginInstance(ChatGPTPlugin())
     }
 }

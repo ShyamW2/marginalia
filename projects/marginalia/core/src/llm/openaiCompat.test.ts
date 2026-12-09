@@ -197,3 +197,49 @@ describe("OpenAICompatProvider request timeout wiring", () => {
     }
   });
 });
+
+describe("errorMessageFromBody", () => {
+  it("reads Google's array-wrapped error", async () => {
+    const { errorMessageFromBody } = await import("./openaiCompat.js");
+    const body = JSON.stringify([{ error: { code: 402, message: "Your prepayment credits are depleted.", status: "RESOURCE_EXHAUSTED" } }]);
+    expect(errorMessageFromBody(body)).toBe("Your prepayment credits are depleted.");
+  });
+
+  it("reads OpenAI's shape and leaves plain text alone", async () => {
+    const { errorMessageFromBody } = await import("./openaiCompat.js");
+    expect(errorMessageFromBody('{"error":{"message":"bad key"}}')).toBe("bad key");
+    expect(errorMessageFromBody("Bad Gateway")).toBe("Bad Gateway");
+  });
+});
+
+describe("HTTP error mapping", () => {
+  async function extractAgainst(status: number, body: string): Promise<unknown> {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(body, { status })) as typeof fetch;
+    try {
+      const provider = new OpenAICompatProvider({
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+        model: "gemini",
+        apiKey: "k",
+        contextTokens: 32_768,
+      });
+      return await provider.extract({ instructions: "x", input: "y", schema: z.object({ ok: z.boolean() }) }).catch((e) => e);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  }
+
+  it("treats Gemini's 503 'high demand' as a retryable network error, with its sentence", async () => {
+    const body = JSON.stringify([
+      { error: { code: 503, message: "This model is currently experiencing high demand.", status: "UNAVAILABLE" } },
+    ]);
+    const err = (await extractAgainst(503, body)) as { code?: string; message?: string };
+    expect(err.code).toBe("network");
+    expect(err.message).toBe("This model is currently experiencing high demand.");
+  });
+
+  it("keeps other unlisted statuses as unknown, so they are not retried", async () => {
+    const err = (await extractAgainst(400, '{"error":{"message":"bad request"}}')) as { code?: string };
+    expect(err.code).toBe("unknown");
+  });
+});

@@ -22,10 +22,10 @@ const DEFAULTS = {
   // M49 §B: 0 = never resized, same "0 = no override" convention as
   // reader_pane_width below.
   desk_height: "0",
-  // SPEC-GAP: TASKS.md doesn't say what the default should be — "single"
-  // (today's behavior, unchanged until a reader opts in) is the boring
-  // choice.
-  spread_mode: "single" as SpreadMode,
+  // "auto": two pages side by side when the pane is wide enough, one when it
+  // is not (epub.js decides per width). Was "single" until 2026-12-09, when
+  // the operator asked for books to open as a spread (NOTES.md "M53 Verify").
+  spread_mode: "auto" as SpreadMode,
   // M20 step 3 (decisions.md 2026-08-03): the plain slide is the default —
   // the curl is the strongest, most expensive thing the reader does, and a
   // reader who wants it opts in. Unlike the settings above, this one is *not*
@@ -41,9 +41,9 @@ const DEFAULTS = {
   // M17: 0 = no ceiling — a digest run pre-flight estimate above this many
   // input tokens is refused rather than started.
   digest_token_budget: "0",
-  // M19.6 "page numbers, book-wide and stable": "off" is today's behavior,
-  // unchanged until a reader opts in (same convention as reader_margin etc).
-  page_number_mode: "off" as PageNumberMode,
+  // M19.6 "page numbers, book-wide and stable". On by default since
+  // 2026-12-09 (the operator's M53 device run); was "off".
+  page_number_mode: "book" as PageNumberMode,
   // M19.6 "the reading pane is resizable": 0 = unset, use the spread-mode
   // default (same "0 = no override" convention as digest_token_budget).
   reader_pane_width: "0",

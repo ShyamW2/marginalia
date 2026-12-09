@@ -152,6 +152,10 @@ feature a host lacks is **hidden**. It is never shown and then failed.
   in through `ASWebAuthenticationSession`, never the `WKWebView`. Inference is the Responses
   API, so this is new provider code, not an `openai-compatible` preset. Blocked on the
   operator; details in NOTES.md "M53".
+  *Built 2026-12-09 (later), without either:* the docs' **local-app** flow registers the
+  install itself (`client_id=dynamic_agent_client`) and requires a loopback redirect, which
+  the app answers by listening on 127.0.0.1 while the system sign-in sheet is open. The
+  refresh token stays in native code. Design and probes: decisions.md 2026-12-09 "M53, later".
 - **`openai-compatible` (existing).** Unchanged. A Gemini AI Studio key works through
   Google's OpenAI-compatible endpoint, and AI Studio has a free tier. ⚠️ Free-tier data may
   be used to improve Google's models. The provider settings must say so beside that preset,

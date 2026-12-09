@@ -219,6 +219,7 @@ describe("DefinitionCard", () => {
         anthropicApiKey: "",
         claudeAgentModel: "",
         codexModel: "",
+        chatgptModel: "",
         openaiBaseUrl: "http://localhost:11434",
         openaiModel: "qwen3.5",
         openaiApiKey: "",

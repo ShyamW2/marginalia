@@ -21,6 +21,7 @@ import { Button } from "../controls/Button.js";
 import { Slider } from "../controls/Slider.js";
 import styles from "./ProviderPicker.module.css";
 import { useHostCapabilities, type HostCapabilities } from "../app/hostCapabilities.js";
+import { ChatGPTSignIn } from "./ChatGPTSignIn.js";
 
 function formatTokens(value: number): string {
   return `${Math.round(value).toLocaleString()} tokens`;
@@ -68,11 +69,27 @@ function blankDraft(name: string): Draft {
     anthropicApiKey: "",
     claudeAgentModel: "claude-sonnet-5",
     codexModel: "gpt-5.4",
+    chatgptModel: "",
     openaiBaseUrl: "",
     openaiModel: "",
     openaiApiKey: "",
     openaiContextTokens: 32768,
   };
+}
+
+/**
+ * A new profile starts on the first provider this host offers, in the order
+ * the editor lists them. Without this an iPad's first profile started on
+ * Claude, which iOS does not offer, so no tile was pressed (NOTES.md "M53").
+ */
+function blankDraftFor(name: string, host: HostCapabilities | null): Draft {
+  const draft = blankDraft(name);
+  if (!host || host.providers.includes(draft.provider)) return draft;
+  for (const category of CATEGORY_ORDER) {
+    const option = PROVIDER_OPTIONS[category].find((o) => !o.disabled && offered(o, host));
+    if (option) return { ...draft, ...option.patch };
+  }
+  return draft;
 }
 
 function draftFromProfile(profile: ProviderProfile): Draft {
@@ -168,6 +185,14 @@ const PROVIDER_OPTIONS: Record<BillingCategory, ProviderOption[]> = {
       patch: { provider: "codex-cli" },
       active: (draft) => draft.provider === "codex-cli",
     },
+    {
+      // IPAD.md §4: the same plan as Codex, reached by an OAuth sign-in
+      // instead of a CLI. Offered only where the host registers it (iOS).
+      key: "chatgpt-signin",
+      label: "OpenAI — ChatGPT",
+      patch: { provider: "chatgpt-signin" },
+      active: (draft) => draft.provider === "chatgpt-signin",
+    },
   ],
   hosted: [
     {
@@ -220,7 +245,9 @@ function offered(option: ProviderOption, host: HostCapabilities | null): boolean
 }
 
 function categoryFromDraft(draft: Draft): BillingCategory {
-  if (draft.provider === "claude-agent" || draft.provider === "codex-cli") return "subscription";
+  if (draft.provider === "claude-agent" || draft.provider === "codex-cli" || draft.provider === "chatgpt-signin") {
+    return "subscription";
+  }
   if (draft.provider === "anthropic") return "hosted";
   return LOCAL_PRESET_URLS.has(draft.openaiBaseUrl ?? "") ? "local" : "hosted";
 }
@@ -363,6 +390,14 @@ function ProviderFields({ draft, onChange, idPrefix }: ProviderFieldsProps) {
         </div>
       )}
 
+      {draft.provider === "chatgpt-signin" && (
+        <ChatGPTSignIn
+          model={draft.chatgptModel ?? ""}
+          onModelChange={(value) => set("chatgptModel", value)}
+          idPrefix={idPrefix}
+        />
+      )}
+
       {draft.provider === "anthropic" && (
         <>
           <div className={styles.field}>
@@ -486,6 +521,7 @@ interface ProviderPickerProps {
 
 export function ProviderPicker({ role, variant, onNavigateToSettings, hideLabel }: ProviderPickerProps) {
   const { profiles, roles, loading, refresh } = useProviderRoles();
+  const host = useHostCapabilities();
   const assignment = roles.find((r) => r.role === role) ?? null;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -502,7 +538,7 @@ export function ProviderPicker({ role, variant, onNavigateToSettings, hideLabel 
     setTestState({ status: "idle" });
     if (value === NEW_PROFILE_VALUE) {
       draftForProfileId.current = "new";
-      setDraft(blankDraft(`${copy.label} profile`));
+      setDraft(blankDraftFor(`${copy.label} profile`, host));
       setEditing(true);
       return;
     }

@@ -3,6 +3,60 @@
 Short, dated entries. Newest first. Amend CLAUDE.md's "Settled decisions" when one of
 these changes the rules.
 
+## 2026-12-09 (M53, later) — `chatgpt-signin` is built on the local-app flow, not a registered client
+
+The earlier entry below blocked `chatgpt-signin` on a pre-registered OpenAI client and a
+Universal Link domain. The operator asked to ship it, and a re-read found neither is needed.
+
+- **The flow is OpenAI's documented one for "open-source and locally hosted apps"**
+  (developers.openai.com/siwc/token-sharing-open-source, read 2026-12-09). The first sign-in
+  registers the install itself (`client_id=dynamic_agent_client`, `agent_name_hint`). OpenAI
+  returns the issued client id on the callback, and later sign-ins and refreshes use it. The
+  docs require the redirect to be a **loopback** URL, `http://127.0.0.1:<port>/auth/callback`.
+  The earlier entry ruled this out because "iOS's auth session does not return to" loopback.
+  It doesn't need to: **the plugin listens on 127.0.0.1 itself while the sign-in sheet is open**,
+  takes the code from the redirect, and dismisses the sheet. That is RFC 8252 §7.3 on a phone.
+  It needs no domain, no AASA file and no client-id request.
+- **Probed, not assumed:** `auth.openai.com/api/accounts/authorize` with these exact
+  parameters answers `302 → /log-in` for both port 1455 and an arbitrary port. A custom-scheme
+  redirect is refused (`param: redirect_uri`). A bare UUID as `ext_agent_host_id` is refused.
+  The documented form is `urn:uuid:<uuid>`. `api.openai.com` answers CORS preflights with `*`,
+  so inference runs in the Worker like every other provider.
+- **The refresh token never reaches JavaScript.** `ChatGPTPlugin.swift` holds it, with the
+  issued client id and the host id, in the Keychain under a service of its own, apart from
+  `KeychainPlugin`, whose `getAll` hands every item to the page. JS gets only the one-hour
+  access token, which the Worker caches in memory and refreshes through one shared request.
+  The docs say to keep tokens out of browser storage. Refresh tokens rotate, so two refreshes
+  at once would sign the reader out.
+- **Sign-in is per device, not per profile**, like the desktop's CLI sign-ins. A profile names
+  only a model, in a new `chatgpt_model` column (migration 45). It does not reuse
+  `codex_model`, because Codex CLI names and Responses API slugs are different namespaces.
+- **The provider lives in `core/llm/chatgptSignin.ts`, host-agnostic**, and is registered only
+  by the iOS host, and only when the native plugin is present. So using it on desktop (IPAD.md
+  §8) is a factory plus a loopback listener in Node, and needs no new provider.
+- **The flow's own request rules are followed:** `store: false`, `stream: true`, no
+  `max_output_tokens` (rejected, so the role's response length is a request here, as for the
+  CLI providers), instructions in `instructions`, never a `system` input item, and only
+  `response.completed` counts as success. `extract()` asks for the JSON Schema in words and
+  checks the result with zod, because `text.format` is not among the documented features.
+- **Ledger:** cost basis `notional`, like `codex-cli`. It is the same plan without the CLI.
+- *Unverified until the device run:* that the authentication sheet loads the loopback page,
+  and that the plan's models answer within the 200K context the provider declares. No
+  context window is documented per model. 200K is deliberately conservative.
+
+## 2026-12-09 (M53 device feedback) — books open as a spread, page numbers on
+
+- `spread_mode` now defaults to `auto` and `page_number_mode` to `book`. Both were "unchanged
+  until a reader opts in". The operator asked for both after the first device run. A stored
+  value is untouched, so this changes only settings nobody has set.
+- A provider's error body is shown as its own sentence, not raw JSON, and an HTTP 402 is
+  `refused` ("billing") rather than `unknown`. Found with a Gemini key whose project had no
+  prepaid credit left.
+- **Reopened, not yet fixed:** "a spread toggle takes effect on the next open" was a deliberate
+  boundary (ReaderPage.tsx, M12). The operator reports it as a defect, and it travels with the
+  garbled single-page layout at spread width (NOTES.md "M53 Verify"). That work is TASKS.md
+  M53.5.
+
 ## 2026-12-09 (M53) — the iOS host: what it took that IPAD.md left open
 
 IPAD.md §3, built on `m53-ios-host` (NOTES.md "M53"). The choices M54 and M55 inherit:

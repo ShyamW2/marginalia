@@ -39,7 +39,8 @@ export interface WireSecretsChanged {
 
 /**
  * What the Worker asks the page to do, because only the page can reach a
- * Capacitor plugin: the vault folder lives behind VaultPlugin.swift.
+ * Capacitor plugin: the vault folder lives behind VaultPlugin.swift, and the
+ * ChatGPT sign-in behind ChatGPTPlugin.swift.
  */
 export type PageCall =
   | { op: "vault.pick" }
@@ -48,7 +49,25 @@ export type PageCall =
   | { op: "vault.write"; path: string; data: string }
   | { op: "vault.exists"; path: string }
   | { op: "vault.list"; path: string }
-  | { op: "vault.remove"; path: string };
+  | { op: "vault.remove"; path: string }
+  | { op: "chatgpt.status" }
+  | { op: "chatgpt.signIn" }
+  | { op: "chatgpt.signOut" }
+  /** A current access token. `refresh`: the last one was refused. */
+  | { op: "chatgpt.token"; refresh: boolean };
+
+/** What the ChatGPT plugin reports about the sign-in. Never a token. */
+export interface ChatGPTStatus {
+  signedIn: boolean;
+  email: string | null;
+}
+
+/** `chatgpt.token`'s answer. The refresh token never leaves native code. */
+export interface ChatGPTAccessToken {
+  accessToken: string;
+  /** Milliseconds since the epoch. */
+  expiresAt: number;
+}
 
 export interface WireReply {
   type: "reply";
@@ -57,17 +76,44 @@ export interface WireReply {
   /** base64 for `vault.read`; a folder name or null for pick/current; etc. */
   result?: unknown;
   error?: string;
-  /** "ENOENT" when the vault path does not exist. */
+  /** "ENOENT" when the vault path does not exist; "signed_out" when a
+   * ChatGPT token is asked for and nobody is signed in. */
   code?: string;
 }
 
-export type ToWorker = WireRequest | WireCancel | WireBoot | WireReply;
+/**
+ * A request the Worker cannot make itself, so native code makes it
+ * (ChatGPTPlugin.swift `fetch`). OpenAI's successful `/v1/responses` answer
+ * carries no `Access-Control-Allow-Origin`, and WebKit drops it as "Load
+ * failed" (NOTES.md "M53 Verify"). The plugin allows only the URLs in
+ * worker/upstream.ts's `UPSTREAM_URLS`; the body is a string because both are
+ * JSON.
+ */
+export interface UpstreamRequest {
+  url: string;
+  method: string;
+  headers: [string, string][];
+  body?: string;
+}
+
+/** The native answer to an `upstream`, relayed by the page. Like `head`/`chunk`/
+ * `end` in the other direction. `text` is whole lines: the plugin flushes at
+ * newlines, so a chunk never splits a UTF-8 sequence. */
+export type UpstreamEvent =
+  | { type: "upstreamHead"; id: number; status: number; headers: [string, string][] }
+  | { type: "upstreamChunk"; id: number; text: string }
+  /** `error`: the request failed (before or after the head). */
+  | { type: "upstreamEnd"; id: number; error?: string };
+
+export type ToWorker = WireRequest | WireCancel | WireBoot | WireReply | UpstreamEvent;
 
 export interface WireBoot {
   type: "boot";
   secrets: Record<string, string>;
   /** Native capabilities the page learned from Capacitor (the vault plugin). */
   vault: boolean;
+  /** The ChatGPT sign-in plugin is present, so `chatgpt-signin` can be offered. */
+  chatgpt: boolean;
 }
 
 export type FromWorker =
@@ -77,6 +123,9 @@ export type FromWorker =
   | { type: "fail"; id: number; message: string }
   | { type: "state"; state: BootState }
   | { type: "call"; id: number; call: PageCall }
+  | { type: "upstream"; id: number; request: UpstreamRequest }
+  /** The Worker stopped reading an `upstream` (abort, or the stream was cancelled). */
+  | { type: "upstreamCancel"; id: number }
   | WireSecretsChanged;
 
 /**

@@ -19,15 +19,19 @@ import { openPool, POOL_DB } from "./pool.js";
 import { iosProviders } from "./providers.js";
 import { capabilitiesResponse, healthResponse } from "./local.js";
 import { installPdfjsFakeWorker } from "./pdfjs.js";
-import { connectPageCalls, settlePageCall } from "./pageCalls.js";
+import { callPage, connectPageCalls, settlePageCall } from "./pageCalls.js";
+import { createChatGPTHost, type ChatGPTHost } from "./chatgpt.js";
 import { vaultFolderResponse } from "./vaultRoute.js";
+import { createUpstreamFetch } from "./upstream.js";
 
 const post = (message: FromWorker, transfer: Transferable[] = []) => self.postMessage(message, { transfer });
 connectPageCalls((message) => post(message));
+const upstream = createUpstreamFetch((message) => post(message));
 const setState = (state: BootState) => post({ type: "state", state });
 
 let db: Db | undefined;
 let vault = false;
+let chatgpt: ChatGPTHost | null = null;
 let resolveReady!: () => void;
 const ready = new Promise<void>((resolve) => (resolveReady = resolve));
 /** Set when the library cannot be opened: requests get a 503, not an empty answer. */
@@ -46,7 +50,7 @@ async function boot(secrets: Record<string, string>): Promise<void> {
     hash: createJsHash(() => opfsFiles),
     secrets: createKeychainSecrets(secrets, (key, value) => post({ type: "secret", key, value })),
     platform: { capabilities: () => ({ audio: false, cliProviders: false, vault, vaultPicker: vault }) },
-    providers: iosProviders,
+    providers: iosProviders(chatgpt, upstream.fetch),
   });
   installPdfjsFakeWorker();
 
@@ -85,6 +89,7 @@ async function handle(id: number, request: Request, upload: UploadPart | undefin
   if (early) response = early;
   else if ((await ready, bootError)) response = errorJson(503, "library_unavailable");
   else if (vault && (early = await vaultFolderResponse(request, db!))) response = early;
+  else if (chatgpt && (early = await chatgpt.response(request))) response = early;
   else {
     response = await dispatch(request, upload, {
       match,
@@ -128,6 +133,7 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
   switch (data.type) {
     case "boot":
       vault = data.vault;
+      chatgpt = data.chatgpt ? createChatGPTHost(callPage, upstream.fetch) : null;
       void boot(data.secrets);
       return;
     case "request": {
@@ -138,6 +144,11 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
     }
     case "reply":
       settlePageCall(data);
+      return;
+    case "upstreamHead":
+    case "upstreamChunk":
+    case "upstreamEnd":
+      upstream.settle(data);
       return;
     case "cancel": {
       cancelled.add(data.id);

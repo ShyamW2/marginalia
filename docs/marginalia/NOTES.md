@@ -11340,3 +11340,81 @@ terms; done 2026-12-09, from developers.openai.com/siwc and help.openai.com).
    imports show their progress (`ios/src/main/openedFiles.ts`).
 5. Playwright's *ephemeral* WebKit context refuses OPFS (`UnknownError`); a persistent
    context works. The designed "could not be opened" state rendered correctly when it failed.
+
+## M53 Verify — the operator's first device run, and `chatgpt-signin` — 2026-12-09
+
+**The device run (operator, iPad, a `pnpm sync` build).** As reported, in their words where
+they are terse:
+1. *"Open in default double page."* A request: books should open as a spread. **Done**:
+   `spread_mode` defaults to `auto`.
+2. *Single ↔ double changes only apply after leaving the book and coming back.* That was
+   deliberate (ReaderPage.tsx: `renderTo`'s `spread` applies only at creation, M12). It is
+   now reported as a defect. **Open: M53.5.**
+3. *In single-page mode, when the reader opens at double-page width, the text is messily
+   formatted.* In the screenshot, two narrow, heavily justified columns (~380 px each) sit
+   in a full-width pane with a wide empty gutter. The likely mix: the pane width and the
+   rendition's spread come from different moments (a spread-width pane and a single-page
+   setting, or the reverse), because one is read live and the other once per open.
+   **Open: M53.5**, together with 2.
+4. (a screenshot, the one described in 3)
+5. *"Page numbers on by default."* **Done**: `page_number_mode` defaults to `book`.
+6. *PDF reading, in the reflowed (EPUB) view:* (a) swiping does not turn pages, though the
+   arrow buttons do; (b) in the scrolling PDF view no page numbers show, and the chapter
+   percentage stays at 0%. **Open: M53.5.** Not diagnosed. Both are web reader behaviour
+   seen first on touch.
+7. *Gemini:* the ask failed with `unknown: [{"error":{"code":402,"message":"Your prepayment
+   credits are depleted…","status":"RESOURCE_EXHAUSTED"}}]`. The refusal is Google's: the
+   key's AI Studio project is on prepaid billing with no credit, so the free tier does not
+   apply to it. **Fixed on our side:** the message is now the provider's own sentence, and a
+   402 is `refused: The provider refused for billing: …`.
+8. Reload and restart: fine.
+- "Missing list" (RUNBOOK step 9): everything expected to be hidden is hidden.
+
+**`chatgpt-signin`: built** (decisions.md 2026-12-09 "M53, later"). The block recorded in
+"M53" above came from reading only the registered-client path. OpenAI's local-app flow
+(`dynamic_agent_client`, a loopback redirect) needs neither a client id nor a domain. The
+plugin listens on 127.0.0.1 while the sheet is open.
+- *Checked here:* `auth.openai.com` accepts the exact authorize request (`302 → /log-in`) on
+  port 1455 and on an arbitrary port. It refuses a bare-UUID `ext_agent_host_id` (fixed: the
+  plugin sends `urn:uuid:…`) and a custom-scheme redirect. `api.openai.com` allows CORS from
+  any origin (**wrong for the case that matters**: see "Second device run" below). The
+  simulator build succeeds with the plugin. core +12 tests (provider, SSE,
+  error mapping, token refresh, extract), ios +6 (token cache, one shared refresh, cancelled
+  sign-in, model list). All suites pass: core 491 ×2 (better-sqlite3 and WASM), server 181,
+  web 770, ios 22.
+- *Not checked; needs the device* (RUNBOOK step 4): that `ASWebAuthenticationSession` shows
+  the loopback page and the plugin catches it; the token exchange and refresh against a real
+  account; the model list's real shape; and an actual answer, a digest, and the usage-limit
+  message.
+
+**Second device run (operator, same day).**
+- *Gemini (3.5 Flash): passes.* Summarise and Analyse Themes both completed. Some runs
+  failed with Google's `503 UNAVAILABLE` "high demand", intermittently. That is Google's
+  capacity, but our handling was a defect: `mapHttpError` made every unlisted status
+  `unknown`, and the digest's `withNetworkRetry` retries only `network`, so one 503 failed
+  the chapter. **Fixed:** 500/502/503/504 are `network`, and get the 10/20/40 s backoff. The
+  raw JSON in that message is already handled by 7's fix. The device build likely predated
+  it. core +3 tests.
+- *`chatgpt-signin`: sign-in passes; every request failed with `network: Load failed`.*
+  The Web Inspector console: *"Origin capacitor://localhost is not allowed by
+  Access-Control-Allow-Origin. Status code: 200"*. OpenAI accepted the token and the model,
+  and the successful response carries no `Access-Control-Allow-Origin`. The earlier probe
+  used a bad token, so it saw only the `401`, which does carry `*`. Premise checked against
+  the wrong response. **Fixed:** the Worker's ChatGPT requests (`/v1/responses` and
+  `/v1/models`) are made natively. `worker/upstream.ts` is a `fetch` that posts `upstream` to
+  the page. `main/chatgpt.ts` calls `ChatGPTPlugin.fetch`, a Capacitor *callback* method that
+  streams `head`, newline-cut `chunk`s and `end` from `URLSession.bytes`. Cancellation runs
+  both ways. Both the Worker and the plugin allow only those two URLs, so this is not a
+  general proxy. `ChatGPTSigninProvider` takes the host's `fetch`; `CapacitorHttp` would not
+  do, because it patches only the page's `fetch` and does not stream. ios +5 tests
+  (`upstream.test.ts`), core +1. The simulator build succeeds. *Not yet driven on the
+  device:* Test connection, an answer streaming, a digest, the model list.
+
+**Third device run (operator, 2026-12-10).** *"The AI integration works well now (openai
+works, gemini retries work)."* ChatGPT requests through `ChatGPTPlugin.fetch` answer, and
+Gemini's intermittent 503s are absorbed by the `network` retry. **M53 closed.** Publishing
+to a picked vault folder (RUNBOOK step 7) was not reported. It moves to M54's device run.
+- At close: all suites pass (core 494 ×2, server 181, web 770, ios 27, shared 29, electron
+  22) and every package typechecks. One web test, `App.test.tsx` "`q` closes the Scan it
+  opened" (M22.6), failed once under the full parallel `pnpm test` and passed 3/3 alone.
+  It is a timing flake under load, not an M53 regression. Watch for it.

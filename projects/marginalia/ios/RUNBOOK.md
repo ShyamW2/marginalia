@@ -45,8 +45,15 @@ loop), and record each line as yes/no in NOTES.md "M53 Verify".
    book arrives there.
 2. **Read**: open each. A book never opened before opens at its start.
 3. **Highlight** a passage from the pill. It paints.
-4. **Ask with `chatgpt-signin`**: ⚠️ not built yet; it needs your decision (NOTES.md "M53",
-   "chatgpt-signin"). Skip and record "blocked".
+4. **Ask with `chatgpt-signin`**: *Settings → LLM → Edit* (or *+ New profile…*) →
+   *Prepaid subscription* → **OpenAI — ChatGPT** → **Sign in with ChatGPT**. A system sheet
+   ("Marginalia wants to use openai.com to sign in") opens on ChatGPT's login. Sign in and
+   approve. The sheet should briefly show "Signed in. Returning to Marginalia…" at a
+   `127.0.0.1` address and close by itself. The account line then reads "Signed in as …", and
+   the Model field becomes a list. Pick one, Save, assign the profile to Query, and Ask about
+   a highlight. Record: whether the sheet closed on its own (if it stays open on the
+   127.0.0.1 page, close it and record what the account line says), the models offered, and
+   the answer. Then force-quit and Ask again: the sign-in must survive.
 5. **Ask with a Gemini key**: *Settings → LLM → Edit* (the Query role) → *Pay-per-use API* →
    **Google Gemini**. The free-tier notice appears under the tiles. Paste an AI Studio key and
    a model (e.g. `gemini-2.5-flash`), Save, then Ask about a highlight.
