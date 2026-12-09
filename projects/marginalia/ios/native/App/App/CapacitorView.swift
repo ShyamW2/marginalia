@@ -17,5 +17,6 @@ class MarginaliaBridgeViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(KeychainPlugin())
         bridge?.registerPluginInstance(OpenedFilesPlugin())
+        bridge?.registerPluginInstance(VaultPlugin())
     }
 }

@@ -5,9 +5,10 @@
  *
  *   opfs:/library/<id>.epub     the origin-private file system (read/write)
  *   asset:/dictionary/data.noun files bundled into the app (read-only)
+ *   vault:/Books/Title.md       the folder the reader picked (VaultPlugin.swift),
+ *                               reached through the page (pageCalls.ts)
  *
- * The vault is not here yet: it needs the security-scoped bookmark plugin, and
- * until that lands `capabilities().vault` is false (TASKS.md M53).
+ * `vault:/` is what Settings stores as the vault path on this host.
  *
  * ⚠️ Unlike the desktop's `nodeFiles`, these methods really do yield, so two
  * requests can interleave between a read and the write after it (NOTES.md
@@ -16,6 +17,9 @@
  */
 import type { FileReader, FileRoot, Files } from "@marginalia/core/platform/host.js";
 import * as posix from "@marginalia/core/platform/posixPath.js";
+import { callPage } from "./pageCalls.js";
+
+export const VAULT_ROOT = "vault:/";
 
 const ROOTS: Record<FileRoot, string> = {
   library: "opfs:/library",
@@ -28,13 +32,13 @@ const ROOTS: Record<FileRoot, string> = {
 export const UPLOADS = "opfs:/uploads";
 
 interface Parsed {
-  scheme: "opfs" | "asset";
+  scheme: "opfs" | "asset" | "vault";
   /** Path segments under the scheme's root, already normalized. */
   segments: string[];
 }
 
 function parse(location: string): Parsed {
-  const match = /^(opfs|asset):(\/.*)$/.exec(location);
+  const match = /^(opfs|asset|vault):(\/.*)$/.exec(location);
   if (!match) throw new Error(`not a location on this host: ${location}`);
   const path = posix.normalize(match[2]);
   if (!path.startsWith("/")) throw new Error(`not an absolute location: ${location}`);
@@ -80,6 +84,22 @@ async function assetResponse(location: string, init?: RequestInit): Promise<Resp
   return response;
 }
 
+/** The path under the picked folder, as VaultPlugin takes it. */
+function vaultPath(location: string): string | null {
+  const { scheme, segments } = parse(location);
+  return scheme === "vault" ? segments.join("/") : null;
+}
+
+function base64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+function unbase64(text: string): Uint8Array {
+  return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+}
+
 const writeQueues = new Map<string, Promise<void>>();
 
 function readOnly(location: string): never {
@@ -94,6 +114,9 @@ export const opfsFiles: Files = {
   },
   resolveWithin(base, relPath) {
     const { scheme, segments } = parse(base);
+    // An escape is refused, as node's path.relative check refuses it on the
+    // desktop — not clamped at "/", which a root location would otherwise do.
+    if (relPath.startsWith("/") || posix.normalize(relPath).split("/")[0] === "..") return null;
     const root = `/${segments.join("/")}`;
     const target = posix.normalize(posix.join(root, relPath));
     if (target !== root && !target.startsWith(root === "/" ? "/" : `${root}/`)) return null;
@@ -101,14 +124,18 @@ export const opfsFiles: Files = {
   },
 
   async read(location) {
+    const inVault = vaultPath(location);
+    if (inVault !== null) return unbase64(await callPage<string>({ op: "vault.read", path: inVault }));
     if (parse(location).scheme === "asset") return new Uint8Array(await (await assetResponse(location)).arrayBuffer());
     const file = await (await fileHandle(location)).getFile();
     return new Uint8Array(await file.arrayBuffer());
   },
 
   write(location, data) {
-    if (parse(location).scheme !== "opfs") readOnly(location);
     const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+    const inVault = vaultPath(location);
+    if (inVault !== null) return callPage<void>({ op: "vault.write", path: inVault, data: base64(bytes) });
+    if (parse(location).scheme !== "opfs") readOnly(location);
     const previous = writeQueues.get(location) ?? Promise.resolve();
     const next = previous.catch(() => {}).then(async () => {
       const handle = await fileHandle(location, true);
@@ -131,6 +158,8 @@ export const opfsFiles: Files = {
   },
 
   async exists(location) {
+    const inVault = vaultPath(location);
+    if (inVault !== null) return callPage<boolean>({ op: "vault.exists", path: inVault });
     const { scheme, segments } = parse(location);
     if (scheme === "asset") {
       try {
@@ -157,6 +186,8 @@ export const opfsFiles: Files = {
   },
 
   async list(location) {
+    const inVault = vaultPath(location);
+    if (inVault !== null) return callPage<string[]>({ op: "vault.list", path: inVault });
     const { scheme, segments } = parse(location);
     if (scheme === "asset") throw new Error(`cannot list bundled assets: ${location}`);
     let dir: FileSystemDirectoryHandle;
@@ -171,6 +202,8 @@ export const opfsFiles: Files = {
   },
 
   async remove(location) {
+    const inVault = vaultPath(location);
+    if (inVault !== null) return callPage<void>({ op: "vault.remove", path: inVault });
     const { scheme, segments } = parse(location);
     if (scheme !== "opfs") readOnly(location);
     const name = segments.pop();
@@ -185,6 +218,16 @@ export const opfsFiles: Files = {
 
   async openReader(location): Promise<FileReader> {
     if (parse(location).scheme === "asset") return assetReader(location);
+    if (vaultPath(location) !== null) {
+      const whole = await opfsFiles.read(location);
+      return {
+        size: whole.byteLength,
+        async read(target, position) {
+          target.set(whole.subarray(position, position + target.length));
+        },
+        close: async () => {},
+      };
+    }
     const file = await (await fileHandle(location)).getFile();
     return {
       size: file.size,

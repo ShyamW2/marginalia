@@ -16,6 +16,8 @@ export interface HostCapabilities {
   audio: boolean;
   cliProviders: boolean;
   vault: boolean;
+  /** Choose the vault folder with the host's picker instead of typing a path. */
+  vaultPicker: boolean;
   providers: LLMProviderId[];
 }
 
@@ -24,6 +26,7 @@ export const DESKTOP_CAPABILITIES: HostCapabilities = {
   audio: true,
   cliProviders: true,
   vault: true,
+  vaultPicker: false,
   providers: ["anthropic", "openai-compatible", "claude-agent", "codex-cli"],
 };
 

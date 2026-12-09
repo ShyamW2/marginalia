@@ -32,7 +32,7 @@ export function createTransport(worker: Worker, onOther: (message: FromWorker) =
   const pending = new Map<number, Pending>();
 
   worker.addEventListener("message", ({ data }: MessageEvent<FromWorker>) => {
-    if (!("id" in data)) {
+    if (data.type !== "head" && data.type !== "chunk" && data.type !== "end" && data.type !== "fail") {
       onOther(data);
       return;
     }

@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4B73CE065E2FE1C9DBD0AEA3 /* VaultPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09E9AFA993D68B7AF5D2D92C /* VaultPlugin.swift */; };
 		B5186FA68FBF1151CF00E7A5 /* OpenedFilesPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 012876ECF36BE2514E73C2B3 /* OpenedFilesPlugin.swift */; };
 		477E4F8EA43A80A71876F2CC /* KeychainPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = F772C3F63689071731B848F3 /* KeychainPlugin.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
@@ -22,6 +23,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		09E9AFA993D68B7AF5D2D92C /* VaultPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultPlugin.swift; sourceTree = "<group>"; };
 		012876ECF36BE2514E73C2B3 /* OpenedFilesPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenedFilesPlugin.swift; sourceTree = "<group>"; };
 		F772C3F63689071731B848F3 /* KeychainPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainPlugin.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
@@ -69,6 +71,7 @@
 			isa = PBXGroup;
 			children = (
 				9575E846302683BC004C1ED7 /* CapacitorView.swift */,
+				09E9AFA993D68B7AF5D2D92C /* VaultPlugin.swift */,
 				012876ECF36BE2514E73C2B3 /* OpenedFilesPlugin.swift */,
 				F772C3F63689071731B848F3 /* KeychainPlugin.swift */,
 				9575E844302683A6004C1ED7 /* App.swift */,
@@ -167,6 +170,7 @@
 				9575E845302683A8004C1ED7 /* App.swift in Sources */,
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
+				4B73CE065E2FE1C9DBD0AEA3 /* VaultPlugin.swift in Sources */,
 				B5186FA68FBF1151CF00E7A5 /* OpenedFilesPlugin.swift in Sources */,
 				477E4F8EA43A80A71876F2CC /* KeychainPlugin.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,

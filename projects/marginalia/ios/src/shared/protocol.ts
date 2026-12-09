@@ -37,7 +37,31 @@ export interface WireSecretsChanged {
   value: string | null;
 }
 
-export type ToWorker = WireRequest | WireCancel | WireBoot;
+/**
+ * What the Worker asks the page to do, because only the page can reach a
+ * Capacitor plugin: the vault folder lives behind VaultPlugin.swift.
+ */
+export type PageCall =
+  | { op: "vault.pick" }
+  | { op: "vault.current" }
+  | { op: "vault.read"; path: string }
+  | { op: "vault.write"; path: string; data: string }
+  | { op: "vault.exists"; path: string }
+  | { op: "vault.list"; path: string }
+  | { op: "vault.remove"; path: string };
+
+export interface WireReply {
+  type: "reply";
+  id: number;
+  ok: boolean;
+  /** base64 for `vault.read`; a folder name or null for pick/current; etc. */
+  result?: unknown;
+  error?: string;
+  /** "ENOENT" when the vault path does not exist. */
+  code?: string;
+}
+
+export type ToWorker = WireRequest | WireCancel | WireBoot | WireReply;
 
 export interface WireBoot {
   type: "boot";
@@ -52,6 +76,7 @@ export type FromWorker =
   | { type: "end"; id: number }
   | { type: "fail"; id: number; message: string }
   | { type: "state"; state: BootState }
+  | { type: "call"; id: number; call: PageCall }
   | WireSecretsChanged;
 
 /**

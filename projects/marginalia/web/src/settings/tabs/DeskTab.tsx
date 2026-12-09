@@ -1,6 +1,8 @@
 import type { CursorStyleChoice, Settings } from "@marginalia/shared";
 import { Button } from "../../controls/Button.js";
 import styles from "../SettingsPage.module.css";
+import { useHostCapabilities } from "../../app/hostCapabilities.js";
+import { VaultFolderPicker } from "../VaultFolderPicker.js";
 
 interface DeskTabProps {
   form: Settings;
@@ -8,6 +10,7 @@ interface DeskTabProps {
 }
 
 export function DeskTab({ form, update }: DeskTabProps) {
+  const host = useHostCapabilities();
   return (
     <>
       <div className={styles.field}>
@@ -45,19 +48,25 @@ export function DeskTab({ form, update }: DeskTabProps) {
           </label>
         </div>
       </div>
-      <div className={styles.field}>
-        <label className={styles.label} htmlFor="vault-path">
-          Obsidian vault path
-        </label>
-        <input
-          id="vault-path"
-          className={styles.input}
-          type="text"
-          value={form.vaultPath}
-          placeholder="/path/to/vault"
-          onChange={(e) => update("vaultPath", e.target.value)}
-        />
-      </div>
+      {/* IPAD.md §3.4: a host without a vault has no vault setting; a host
+          that picks folders gets its picker rather than a path field. */}
+      {host?.vaultPicker ? (
+        <VaultFolderPicker onPicked={(vaultPath) => update("vaultPath", vaultPath)} />
+      ) : host?.vault ? (
+        <div className={styles.field}>
+          <label className={styles.label} htmlFor="vault-path">
+            Obsidian vault path
+          </label>
+          <input
+            id="vault-path"
+            className={styles.input}
+            type="text"
+            value={form.vaultPath}
+            placeholder="/path/to/vault"
+            onChange={(e) => update("vaultPath", e.target.value)}
+          />
+        </div>
+      ) : null}
     </>
   );
 }

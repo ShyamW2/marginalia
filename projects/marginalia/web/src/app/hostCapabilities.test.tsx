@@ -5,7 +5,7 @@ import { setHostCapabilitiesForTest, type HostCapabilities } from "./hostCapabil
 import { LibraryGrid } from "../library/LibraryGrid.js";
 
 // IPAD.md §3.4: a feature the host lacks is hidden, never shown and failed.
-const IPAD: HostCapabilities = { audio: false, cliProviders: false, vault: false, providers: ["openai-compatible"] };
+const IPAD: HostCapabilities = { audio: false, cliProviders: false, vault: false, vaultPicker: false, providers: ["openai-compatible"] };
 
 const resource = {
   id: "r1",

@@ -13,11 +13,24 @@ import { createTransport, installFetchInterceptor, installXhrShim } from "./tran
 import { showBootState } from "./bootScreen.js";
 import { keychain } from "./keychain.js";
 import { watchOpenedFiles } from "./openedFiles.js";
+import { answerVaultCall, hasVaultPlugin } from "./vault.js";
 
 const worker = new Worker(new URL("../worker/worker.ts", import.meta.url), { type: "module", name: "marginalia-core" });
 
 const transport = createTransport(worker, (message: FromWorker) => {
   if (message.type === "state") showBootState(message.state);
+  else if (message.type === "call") {
+    const { id, call } = message;
+    answerVaultCall(call).then(
+      (result) => worker.postMessage({ type: "reply", id, ok: true, result } satisfies ToWorker),
+      (err: unknown) => {
+        const error = err instanceof Error ? err.message : String(err);
+        // Capacitor carries the plugin's reject code; ENOENT is what core's callers expect.
+        const code = (err as { code?: string })?.code;
+        worker.postMessage({ type: "reply", id, ok: false, error, code } satisfies ToWorker);
+      },
+    );
+  }
   else if (message.type === "secret") {
     keychain.write(message.key, message.value).catch((err: unknown) => console.error("Keychain write failed", err));
   }
@@ -29,7 +42,7 @@ const secrets = await keychain.getAll().catch((err: unknown) => {
   console.error("Keychain read failed", err);
   return {};
 });
-worker.postMessage({ type: "boot", secrets, vault: false } satisfies ToWorker);
+worker.postMessage({ type: "boot", secrets, vault: hasVaultPlugin() } satisfies ToWorker);
 
 await import("../../../web/src/main.tsx");
 watchOpenedFiles();

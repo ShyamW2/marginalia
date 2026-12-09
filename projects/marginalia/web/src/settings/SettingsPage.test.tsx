@@ -198,7 +198,7 @@ describe("SettingsPage binder", () => {
 // the LLM divider offers no CLI sign-in.
 describe("SettingsPage on a host without audio or CLI providers (the iPad)", () => {
   it("drops the Audio divider and the CLI sign-ins", async () => {
-    setHostCapabilitiesForTest({ audio: false, cliProviders: false, vault: false, providers: ["openai-compatible"] });
+    setHostCapabilitiesForTest({ audio: false, cliProviders: false, vault: false, vaultPicker: false, providers: ["openai-compatible"] });
     render(
       <MemoryRouter>
         <SettingsPage />
@@ -213,7 +213,7 @@ describe("SettingsPage on a host without audio or CLI providers (the iPad)", () 
 
 describe("the provider picker on the iPad (IPAD.md §4: no Claude, no CLI)", () => {
   it("offers only openai-compatible tiles, and says what Gemini's free tier does with what is sent", async () => {
-    setHostCapabilitiesForTest({ audio: false, cliProviders: false, vault: false, providers: ["openai-compatible"] });
+    setHostCapabilitiesForTest({ audio: false, cliProviders: false, vault: false, vaultPicker: false, providers: ["openai-compatible"] });
     render(
       <MemoryRouter>
         <SettingsPage />

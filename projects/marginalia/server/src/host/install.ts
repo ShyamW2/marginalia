@@ -10,7 +10,7 @@ setHost({
   canvas: nodeCanvas,
   hash: nodeHash,
   secrets: dbSecrets,
-  platform: { capabilities: () => ({ audio: true, cliProviders: true, vault: true }) },
+  platform: { capabilities: () => ({ audio: true, cliProviders: true, vault: true, vaultPicker: false }) },
   providers: nodeProviders,
   // Imported on first use: loading the audio cache here would fix its directory
   // before a test could point it somewhere else.

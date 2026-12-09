@@ -87,6 +87,9 @@ export interface PlatformCapabilities {
   audio: boolean;
   cliProviders: boolean;
   vault: boolean;
+  /** The vault is a folder the reader picks (iOS: a security-scoped bookmark,
+   * through `/api/vault/folder`), not a path typed into Settings. */
+  vaultPicker: boolean;
 }
 
 export interface Platform {

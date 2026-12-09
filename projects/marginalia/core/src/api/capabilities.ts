@@ -12,6 +12,7 @@ export interface HostCapabilities {
   audio: boolean;
   cliProviders: boolean;
   vault: boolean;
+  vaultPicker: boolean;
   providers: LLMProviderId[];
 }
 
