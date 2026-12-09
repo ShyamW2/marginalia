@@ -3,6 +3,42 @@
 Short, dated entries. Newest first. Amend CLAUDE.md's "Settled decisions" when one of
 these changes the rules.
 
+## 2026-12-09 (M53) — the iOS host: what it took that IPAD.md left open
+
+IPAD.md §3, built on `m53-ios-host` (NOTES.md "M53"). The choices M54 and M55 inherit:
+
+- **`ios/` is a workspace package; the Xcode project is `ios/native/`** (Capacitor's
+  `ios.path`), so `ios/` holds the host's TS beside it. iPad-only (`TARGETED_DEVICE_FAMILY = 2`,
+  IPAD.md §1). Bundle id `com.marginalia.reader.dev`, the Desktop's placeholder prefix (§9).
+- **The page is web/ unchanged, entered through `ios/src/main/boot.ts`,** which starts the
+  Worker and installs the `fetch` interceptor and the XHR shim before importing
+  `web/src/main.tsx`. App requests wait inside the Worker until the library opens, so nothing
+  ever answers from an empty or fresh database. If opening fails, requests get a 503.
+- **`GET /api/capabilities` is a core route** (both hosts) returning `audio`, `cliProviders`,
+  `vault`, `vaultPicker` and the registered `providers`. The UI reads it through
+  `web/src/app/hostCapabilities.ts` and hides gated controls until it answers. Both hosts answer
+  in milliseconds, and a control that appears late beats one that appears and vanishes.
+  `providers` exists so the picker can hide `anthropic`, which is not a CLI provider and so
+  isn't covered by `cliProviders`.
+- **Keys live in the Keychain, never in SQLite, on iOS.** The page reads them all at boot (the
+  seam's reads are synchronous) and writes through. Items are this-device-only, so a synced or
+  copied database carries none (§5 already excludes secrets from sync).
+- **The vault is a `vault:/` location answered by the page.** Only the page can call a
+  Capacitor plugin, so the Worker asks it over a small call channel (`PageCall`). Settings
+  stores `vault:/` as the vault path, and core publishes through `Files` unchanged. A new
+  capability, `vaultPicker`, swaps the path field for "Choose folder…". The iOS host answers
+  `/api/vault/folder` itself rather than core, because only a host with a picker has one.
+- **Books opened from outside the app** (Files, a share sheet) go through the library's own
+  import path via `web/src/library/externalImports.ts`, a host-agnostic offer/receive seam. It
+  is not a second upload, so progress, errors and the PDF job look the same.
+- **`chatgpt-signin` is not built.** The terms were re-read as §4 requires. The documented
+  native path needs a pre-registered client and a Universal Link domain, both the operator's
+  to arrange (NOTES.md "M53"). **Open:** request them, or ship iOS with `openai-compatible`
+  first. Nothing in M54 depends on it.
+- *Rejected:* a fetch-only interceptor (M50 measured why); `request.formData()` for uploads (a
+  `File` is posted to the Worker uncopied and streamed into OPFS); an `isIOS` check anywhere
+  in web/.
+
 ## 2026-12-09 (M52) — handlers live in `core/api/`; the host matches, stages and serves
 
 IPAD.md §3.3, built. The choices M53 would otherwise re-decide:

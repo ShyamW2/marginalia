@@ -3858,30 +3858,37 @@ _**Built 2026-12-09.** Handlers are in `core/api/`; audio and the CLI sign-ins s
 ⚠️ **Do not start until M50.5 §A1's frame-rate number is recorded** (decisions.md
 2026-12-08 latest). If it is poor, the reader work in M50.5 §B4 comes first.
 
-- [ ] `ios/`: the Capacitor project, the Worker running `core/`, the `/api` interceptor and
+- [x] `ios/`: the Capacitor project, the Worker running `core/`, the `/api` interceptor and
       asset serving. ⚠️ **The interceptor covers `XMLHttpRequest` as well as `fetch`**
       (IPAD.md §3.3): epub.js loads books over XHR, and M50 measured a fetch-only
       interceptor at 0 hits with a book that never opened. Both route `/api/` to the same
       Worker handler. Do not change `EpubRenderer` to suit this host.
-- [ ] WASM SQLite `Db`, OPFS `Files`, Keychain `Secrets`. ⚠️ **The SAH pool install retries
+- [x] WASM SQLite `Db`, OPFS `Files`, Keychain `Secrets`. ⚠️ **The SAH pool install retries
       with backoff** (IPAD.md §3.2): M50 saw `InvalidStateError` on 3 of 6 returns from
       another page that still held the files' locks, and a WebContent reload hits the same
       thing. After a bounded wait (a few seconds), show a designed "library is busy, retrying"
       state. **Never present an empty library.**
-- [ ] Capacitor 9 drops user scripts added in `webViewConfiguration(for:)`; add them in
+- [x] Capacitor 9 drops user scripts added in `webViewConfiguration(for:)`; add them in
       `capacitorDidLoad()` (NOTES.md "M50", `CAPBridgeViewController.swift:303`).
 - [ ] `chatgpt-signin` provider (re-read its terms first, §4); `openai-compatible` with the
       Gemini free-tier notice.
-- [ ] Importing from the Files app and the share sheet.
-- [ ] The vault folder picker and security-scoped bookmark plugin, or publish hidden by
-      capability until it lands.
-- [ ] Development loop: the installed app points at the Vite dev server for hot reload.
+      _2026-12-09: the Gemini notice is built. `chatgpt-signin` is **blocked**: the terms were
+      re-read, and iOS needs a pre-registered OpenAI client and a Universal Link domain, which
+      are the operator's to arrange (NOTES.md "M53", decisions.md 2026-12-09 M53)._
+- [x] Importing from the Files app and the share sheet.
+- [x] The vault folder picker and security-scoped bookmark plugin, or publish hidden by
+      capability until it lands. _Built; not yet driven on a device (RUNBOOK step 7)._
+- [x] Development loop: the installed app points at the Vite dev server for hot reload.
 
 - [ ] **Verify:** run the acceptance below for real, on the app or device it names.
 
 _Acceptance: on the iPad, with the Mac switched off: import an EPUB and a PDF, read, highlight,
 ask with `chatgpt-signin`, ask with a Gemini key, digest a book, publish to a picked vault
 folder, force-quit and find everything still there._
+
+_**Built 2026-12-09** on `m53-ios-host`, verified in WebKit and the simulator, **not yet on
+the iPad**. The device run is `ios/RUNBOOK.md`; what was checked and how is in NOTES.md
+"M53"._
 
 ### M54 — iPad I5: The `WKWebView` pass
 

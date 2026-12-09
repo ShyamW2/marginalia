@@ -11264,3 +11264,79 @@ no audio or provider-auth routes on iOS. The UI has to hide both by capability.
 3. **A fresh checkout with no `data/` folder resolves to the real Application Support
    directory,** and tests that do not override the path write there. Create `data/` in a new
    worktree before running anything.
+
+## M53 — the iOS host — 2026-12-09
+
+Branch `m53-ios-host`. Operator steps are in `projects/marginalia/ios/RUNBOOK.md`. Rulings
+are in decisions.md "2026-12-09 (M53)". **Not verified on the iPad yet**, and the acceptance
+needs it with the Mac off. One box is blocked on the operator (`chatgpt-signin`, below).
+
+**What exists.** `ios/` is a workspace package: `src/worker/` (core's seams for this host plus
+the dispatcher), `src/main/` (the transport, boot screen and plugin bridges), and `native/`
+(the Capacitor 9 Xcode project, iPad-only, bundle id `com.marginalia.reader.dev`, the Desktop's
+placeholder). It has about 2,300 lines of TS and Swift. Plugins: `KeychainPlugin`,
+`OpenedFilesPlugin`, `VaultPlugin`, registered in `capacitorDidLoad()`.
+
+**How it was verified, and what each check reached.**
+- **core's suite on the WASM `Db`:** `MARGINALIA_TEST_DB=wasm` runs all 479 against
+  `ios/src/worker/wasmDb.ts` (in-memory oo1). It is part of `pnpm test` in core now. 236 of
+  them touch the database. The run was proven to take the WASM path by forcing `createDb` to
+  throw, which failed exactly those 236.
+- **The built page in Playwright WebKit 2311** (persistent profile, so OPFS persists).
+  Health and capabilities come from the Worker. An EPUB and a PDF were imported through the
+  real file input. The XHR shim served epub.js the whole book (187,918 bytes). The reader
+  opened the book, a double-click selection showed the pill, the highlight was saved, and
+  Define answered from bundled WordNet through ranged asset reads. After a reload, the
+  highlight was still there (OPFS). A generated text PDF extracted inside the Worker
+  (pdf.js's fake worker): text layer found, 2 sections (one per heading), kind `document`. The
+  repo's `pdf-renderer-sample.pdf` is a scan on **both** hosts (`isScan: true` on the desktop
+  too), so it cannot test text extraction.
+- **The app in the iPadOS 27.2 simulator (iPad Air 11-inch M4):** it builds and launches, and
+  the Desk renders from the Worker's empty library. `simctl openurl` with an EPUB file URL
+  went through `OpenedFilesPlugin`, the page and the import, and the book appeared on the Desk.
+  The book was still there after a reinstall and relaunch. No turntable and no Notepad Publish:
+  both are gated.
+- **Not driven anywhere:** the vault picker and publishing through it (built; the Swift
+  compiles; the Worker's `vault:` routing is unit-tested), the Keychain round-trip on a
+  device, the share sheet (only the `openurl` path), and the "busy" state live (unit-tested:
+  backoff, the report after 3 s, and failing at once on a non-lock error). The simulator runs
+  headless here, and scripting its UI needs accessibility access, which I did not take.
+- **Desktop unchanged:** every suite passes (shared 29, core 479 ×2, server 181, web 770,
+  electron 22, ios 16). A real desktop server on a scratch data directory answers
+  `/api/capabilities` with everything on and `vaultPicker: false`, and the iOS-only
+  `/api/vault/folder` answers 404.
+
+**`chatgpt-signin`: blocked on two operator decisions** (IPAD.md §4 required re-reading the
+terms; done 2026-12-09, from developers.openai.com/siwc and help.openai.com).
+- *Terms:* plan usage covers "open-source projects, personal projects that run locally, and
+  selected private apps". Paid or remotely hosted apps go through an interest form. This
+  personal, local app fits the self-serve wording. Which plans qualify varies by source: the
+  help center says Go, Plus, Pro or Business; the cookbook says Plus and Pro.
+- *The iOS path:* the only documented native-app flow is a **pre-registered public client**
+  whose redirect is a **Universal Link**. That needs an `apple-app-site-association` file on
+  an HTTPS domain the operator controls, and sign-in in `ASWebAuthenticationSession`.
+  Authorization servers "can reject sign-in requests from embedded web views such as
+  `WKWebView`". The self-serve dynamic registration (`client_id=dynamic_agent_client`) is
+  documented only with a loopback redirect (`http://127.0.0.1:<port>/auth/callback`), which
+  iOS's auth session does not return to. Inference is the Responses API
+  (`POST https://api.openai.com/v1/responses`, `stream: true`, `store: false`), not Chat
+  Completions, so the provider is new code, not a preset of `openai-compatible`.
+- **Needed from the operator:** request a client ID (`/siwc/request-client-id`), and a
+  domain to host the AASA file (a static file is enough; no backend). Alternatively, rule that
+  iOS ships with `openai-compatible` only for now. CORS from `capacitor://localhost` is
+  untested.
+
+**Found on the way.**
+1. **Fixed: a never-read EPUB opened blank** (M51's found-and-not-fixed 1, a desktop bug too).
+   M40 §A had replaced `display(target ?? position ?? undefined)` with a `goTo` that ran only
+   with a target. It now goes to section 0. Reproduced in WebKit against the real reader before
+   the fix, and the book opened after it.
+2. **Not fixed, a layout bug:** at 1180 px wide, once "Glossary (1)" joins the strip, the
+   chapter label runs under the actions cluster. This is web layout, not iOS.
+3. **Not fixed:** a fresh database seeds the default profile as `anthropic`. On iOS no tile is
+   pressed when it is edited, and the roles read "not configured" until a provider is chosen.
+   That is harmless, but it is the first thing a new iPad user sees in Settings.
+4. **A book opened from outside the app while reading** takes the reader to the Desk, where
+   imports show their progress (`ios/src/main/openedFiles.ts`).
+5. Playwright's *ephemeral* WebKit context refuses OPFS (`UnknownError`); a persistent
+   context works. The designed "could not be opened" state rendered correctly when it failed.
