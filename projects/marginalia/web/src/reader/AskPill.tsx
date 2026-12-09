@@ -5,10 +5,19 @@ import { Button } from "../controls/Button.js";
 import { IconButton } from "../controls/IconButton.js";
 import { AudioTransportIcon } from "./AudioTransportIcon.js";
 import styles from "./AskPill.module.css";
+import { useLayoutEffect, useRef, useState } from "react";
+import { edgeNudge, type PillPlacement } from "./askPillPlacement.js";
 
 interface AskPillProps {
+  /** The selection's horizontal centre, in `.stage` px. */
   left: number;
+  /** The selection's top edge, in `.stage` px: where an `above` pill sits. */
   top: number;
+  /** M50.5 B2: the selection's bottom edge, in `.stage` px: where a `below`
+   * pill sits. */
+  bottom: number;
+  /** M50.5 B2: which side of the selection, see `askPillPlacement.ts`. */
+  placement: PillPlacement;
   onPickKind: (kind: HighlightKind) => void;
   onAsk: () => void;
   /** M30 C "the Define button": looks the selection up (dictionary first,
@@ -49,6 +58,8 @@ interface AskPillProps {
 export function AskPill({
   left,
   top,
+  bottom,
+  placement,
   onPickKind,
   onAsk,
   onDefine,
@@ -58,16 +69,46 @@ export function AskPill({
   onLinkQuote,
 }: AskPillProps) {
   const reducedMotion = useReducedMotion();
+  const below = placement === "below";
+
+  // M50.5 B2: the pill is centred on the selection, so a selection near the
+  // page's edge pushed it past the window. Measure before paint and shift it
+  // back inside. The wrapper's box is the pill's layout box: motion's pop-in
+  // scale is a transform on the child, which does not change it.
+  const positionRef = useRef<HTMLDivElement>(null);
+  const [nudge, setNudge] = useState({ x: 0, y: 0 });
+  useLayoutEffect(() => {
+    const el = positionRef.current;
+    if (!el) return;
+    const measure = () => {
+      // Where the pill would sit un-nudged: its box minus the nudge in force.
+      const appliedX = parseFloat(el.style.marginLeft) || 0;
+      const appliedY = parseFloat(el.style.marginTop) || 0;
+      const r = el.getBoundingClientRect();
+      const root = document.documentElement;
+      const x = edgeNudge(r.left - appliedX, r.right - appliedX, root.clientWidth);
+      const y = edgeNudge(r.top - appliedY, r.bottom - appliedY, root.clientHeight);
+      setNudge((prev) => (prev.x === x && prev.y === y ? prev : { x, y }));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [left, top, bottom, placement, labels, definable]);
 
   return (
-    <div className={styles.pillPosition} style={{ left, top }}>
+    <div
+      ref={positionRef}
+      className={`${styles.pillPosition} ${below ? styles.below : styles.above}`}
+      style={{ left, top: below ? bottom : top, marginLeft: nudge.x, marginTop: nudge.y }}
+    >
       <motion.div
         className={styles.pill}
         role="group"
         aria-label="Mark this passage"
-        initial={{ opacity: 0, scale: reducedMotion ? 1 : 0.85, y: reducedMotion ? 0 : 6 }}
+        // Rises out of the selection: up when above it, down when below.
+        initial={{ opacity: 0, scale: reducedMotion ? 1 : 0.85, y: reducedMotion ? 0 : below ? -6 : 6 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: reducedMotion ? 1 : 0.9, y: reducedMotion ? 0 : 4 }}
+        exit={{ opacity: 0, scale: reducedMotion ? 1 : 0.9, y: reducedMotion ? 0 : below ? -4 : 4 }}
         transition={
           reducedMotion
             ? { duration: 0.12 }

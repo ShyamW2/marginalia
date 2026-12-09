@@ -10193,3 +10193,1024 @@ moulding and the pad as casters. Budget stated: p90 ≤ 3ms at both DPRs.
   Tab and a screen reader weren't driven to the textarea. Both are unchanged code paths, but
   they are unverified.
 - The Mac frame numbers, and the operator's Verify pass on both machines.
+
+## M50 — the spike shell, built and dry-run on a simulator — 2026-12-08
+
+The throwaway Capacitor shell is at `projects/marginalia/spikes/ipad-i1/`, with the operator
+steps in its `RUNBOOK.md`. It is outside the pnpm workspace, so nothing on the desktop side
+changed. **None of M50's four boxes is ticked**: every number below comes from an iPadOS 26.5
+*simulator*, whose storage, memory and GPU are the Mac's. Those numbers prove the probes run.
+They answer none of the gate's questions. The device run is next, with the operator.
+
+**How probe 2 avoids hand-copied SQL.** `bench/trace.ts` runs the real `buildScanData`,
+`searchResource` and `resolveContext` (pinned to each rung in turn) on the heaviest book, East
+of Eden (1,208,841 chars, 81 highlights), through a recording proxy around better-sqlite3. The
+iPad replays that exact trace. It runs against a `VACUUM INTO` copy with API keys and the vault
+path blanked, and the copy is gitignored. All 70 statements are reads. Row counts match across
+every driver.
+
+**Mac baseline** (M-series, Node 20; per run, median of 15 batched samples):
+
+| workload | stmts | rows | better-sqlite3 | WASM (Node) | real function, JS+SQL |
+|---|---|---|---|---|---|
+| scan | 16 | 260 | 1.91 ms | 3.38 | 27.7 |
+| search ("the") | 31 | 153 | 1.81 | 3.23 | 31.9 |
+| context off | 6 | 72 | 1.38 | 1.39 | 1.4 |
+| context digest | 11 | 174 | 1.52 | 1.89 | 1.7 |
+| context full | 6 | 72 | 1.36 | 1.39 | 1.4 |
+
+So SQLite is about 7% of scan and 6% of search on the Mac. The rest is JS. Even a several-fold
+slower WASM SQLite on the iPad would be a small share of those two.
+
+**Simulator dry run** (not the device):
+- **OPFS SAH pool:** installs under `capacitor://` with no COOP/COEP. 50 MB write 116–121 ms;
+  verify (integrity_check plus 50 SHA-256 checks) about 52 ms. `persisted` reads `false` before
+  `persist()` is asked; quota 9.8 GB. Journal mode is `delete` (the SAH pool has no WAL).
+- **Bench (WebKit/JSC on Mac silicon):** scan 4.0 ms OPFS / 2.3 memory; search 2.9 / 2.1;
+  context rungs 0.6–1.0. JSC beats V8-plus-better-sqlite3 on the context rungs, which are
+  dominated by materializing the 1.2 MB of `resource_text`.
+- ⚠️ **Timer coarsening:** WKWebView without cross-origin isolation gives `performance.now()`
+  1 ms resolution, so single-run timings of 1–3 ms workloads were quantization. The replay
+  batches each sample to ≥25 ms on both sides, and both columns above are batched.
+- ⚠️ **epub.js transport (WebKit behaviour, so it will hold on the device):** epub.js fetches
+  the book with `XMLHttpRequest` (`epubjs/src/utils/request.js`). A **fetch-only `/api`
+  interceptor (IPAD.md §3.3) gets 0 hits, and `book.ready` never resolves.** ArrayBuffer, blob
+  URL and an XHR shim all open the book in 50–90 ms. M53 has to shim XHR as well, or have
+  `EpubRenderer` hand epub.js bytes. Either way §3.3 should name it. *Not amended here: that is
+  a design decision, after the device run.*
+- **pdf.js** (legacy build, module worker from `capacitor://localhost/assets/`): opens and
+  renders page 1 in 34 + 22 ms.
+- ⚠️ **Page snapshot, probably M31 §0f–0h reproduced off-device.** The real
+  `capturePageSnapshot` is untainted, and its bitmap is exactly the size the code intends
+  (`captureViewport` × min(dpr, 1.5) = 1128×1095). But compared by eye with the live page, its
+  content is **magnified about 1.25× and cropped on the right**: line breaks match, and line
+  ends are cut off. An extent check cannot catch this, so the probe records it as an operator
+  observation. If the device shows the same thing, the "iPad-only" fault is a WebKit fault and
+  can be debugged in the simulator. Not diagnosed: that is M31 §0h's work.
+
+**Built along the way:** Capacitor 9's template replaces the configuration's
+`userContentController` after `webViewConfiguration(for:)` returns
+(`CAPBridgeViewController.swift:303`), which silently drops user scripts added there.
+`capacitorDidLoad()` is the hook that works. M53 will meet this.
+
+
+### Spike Test Results Round 1
+### M50 spike results
+
+_iPad iPadOS 27.2.1 · RAM 5699 MB · SQLite 3.54.1 · SAH pool FAILED: OPFS SAH pool unavailable: InvalidStateError: The object is in an invalid state. · persisted false · quota 9830 MB · disk free 92969 MB_
+
+- **env · boot** (2026-12-08T08:23:39.723Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":true,"files":[],"capacity":8},"storage":{"persisted":false,"usageBytes":8388608,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"system":"iPadOS 27.2.1","physicalMemoryBytes":5975736320,"model":"iPad"},"disk":{"opportunisticBytes":111281050722,"freeBytes":95027200000,"totalBytes":255948574720,"importantBytes":141293014138}}
+  ```
+- **render · pdf.js page 1** (2026-12-08T08:23:47.255Z)
+  ```json
+  {"ok":true,"pages":2,"openMs":81,"renderPage1Ms":35,"textItems":1,"workerSrc":"capacitor://localhost/assets/pdf.worker.min-B5Yc7dP4.mjs"}
+  ```
+- **render · page snapshot** (2026-12-08T08:23:48.513Z)
+  ```json
+  {"error":"no rendition: run the transports first"}
+  ```
+- **render · programmatic highlight** (2026-12-08T08:24:15.460Z)
+  ```json
+  {"error":"no rendition: run the transports first"}
+  ```
+- **render · programmatic highlight** (2026-12-08T08:24:16.382Z)
+  ```json
+  {"error":"no rendition: run the transports first"}
+  ```
+- **render · picked book** (2026-12-08T08:24:23.539Z)
+  ```json
+  {"name":"annas-arch-b438b66f7155.epub","bytes":495817}
+  ```
+- **render · epub transports** (2026-12-08T08:24:33.791Z)
+  ```json
+  {"arraybuffer":{"ok":true,"readyMs":40,"displayMs":105,"sections":42},"blob-url":{"ok":true,"readyMs":12,"displayMs":67,"sections":42},"api-fetch-interceptor-only":{"ok":false,"error":"timeout after 10000 ms (book.ready); fetch interceptor hits: 0"},"api-xhr-shim":{"ok":true,"readyMs":25,"displayMs":72,"sections":42,"xhrHits":1}}
+  ```
+- **env · boot** (2026-12-08T08:24:50.413Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":true,"files":[],"capacity":8},"storage":{"persisted":false,"usageBytes":32768,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"physicalMemoryBytes":5975736320,"model":"iPad","system":"iPadOS 27.2.1"},"disk":{"totalBytes":255948574720,"opportunisticBytes":111250737181,"freeBytes":95027200000,"importantBytes":141293014138}}
+  ```
+- **durability · request persistence** (2026-12-08T08:25:02.531Z)
+  ```json
+  {"granted":false}
+  ```
+- **durability · write 50 MB** (2026-12-08T08:25:12.908Z)
+  ```json
+  {"writeMs":270,"fileBytes":52527104,"journal":"delete","poolFiles":["/durability.sqlite3"],"storage":{"persisted":false,"usageBytes":71335936,"quotaBytes":10307921511}}
+  ```
+- **durability · verify (baseline)** (2026-12-08T08:25:16.294Z)
+  ```json
+  {"present":true,"ok":true,"integrity":"ok","checked":50,"bad":0,"writtenAt":"2026-12-08T08:25:12.842Z","expectedRows":50,"verifyMs":122,"history":[{"at":"2026-12-08T08:25:16.290Z","ok":1,"note":"baseline"}],"storage":{"persisted":false,"usageBytes":72384512,"quotaBytes":10307921511}}
+  ```
+- **env · boot** (2026-12-08T08:25:29.427Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":true,"files":["/durability.sqlite3"],"capacity":8},"storage":{"persisted":false,"usageBytes":52559872,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"physicalMemoryBytes":5975736320,"system":"iPadOS 27.2.1","model":"iPad"},"disk":{"freeBytes":95027200000,"opportunisticBytes":111250737181,"totalBytes":255948574720,"importantBytes":141293014138}}
+  ```
+- **durability · verify (baseline)** (2026-12-08T08:25:35.797Z)
+  ```json
+  {"present":true,"ok":true,"integrity":"ok","checked":50,"bad":0,"writtenAt":"2026-12-08T08:25:12.842Z","expectedRows":50,"verifyMs":139,"history":[{"at":"2026-12-08T08:25:16.290Z","ok":1,"note":"baseline"},{"at":"2026-12-08T08:25:35.789Z","ok":1,"note":"baseline"}],"storage":{"persisted":false,"usageBytes":53608448,"quotaBytes":10307921511}}
+  ```
+- **env · boot** (2026-12-08T08:27:36.276Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":true,"files":["/durability.sqlite3"],"capacity":8},"storage":{"persisted":false,"usageBytes":52559872,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"model":"iPad","system":"iPadOS 27.2.1","physicalMemoryBytes":5975736320},"disk":{"importantBytes":141293014138,"totalBytes":255948574720,"opportunisticBytes":111250737181,"freeBytes":95027200000}}
+  ```
+- **durability · verify (after reboot)** (2026-12-08T08:28:20.074Z)
+  ```json
+  {"present":true,"ok":true,"integrity":"ok","checked":50,"bad":0,"writtenAt":"2026-12-08T08:25:12.842Z","expectedRows":50,"verifyMs":330,"history":[{"at":"2026-12-08T08:25:16.290Z","ok":1,"note":"baseline"},{"at":"2026-12-08T08:25:35.789Z","ok":1,"note":"baseline"},{"at":"2026-12-08T08:28:20.059Z","ok":1,"note":"after reboot"}],"storage":{"persisted":false,"usageBytes":53608448,"quotaBytes":10307921511}}
+  ```
+- **durability · fill disk (leave 500 MB)** (2026-12-08T08:37:14.969Z)
+  ```json
+  {"stopReason":"reached floor","disk":{"totalBytes":255948574720,"freeBytes":548864000,"importantBytes":46818811002,"opportunisticBytes":16770525213},"seconds":509.63542199134827,"writtenBytes":94422171648}
+  ```
+- **durability · verify (after pressure)** (2026-12-08T08:41:32.766Z)
+  ```json
+  {"present":true,"ok":true,"integrity":"ok","checked":50,"bad":0,"writtenAt":"2026-12-08T08:25:12.842Z","expectedRows":50,"verifyMs":230,"history":[{"at":"2026-12-08T08:25:16.290Z","ok":1,"note":"baseline"},{"at":"2026-12-08T08:25:35.789Z","ok":1,"note":"baseline"},{"at":"2026-12-08T08:28:20.059Z","ok":1,"note":"after reboot"},{"at":"2026-12-08T08:41:32.751Z","ok":1,"note":"after pressure"}],"storage":{"persisted":false,"usageBytes":54657024,"quotaBytes":10307921511}}
+  ```
+- **durability · release ballast** (2026-12-08T08:44:43.646Z)
+  ```json
+  {"freedBytes":94422171648,"disk":{"importantBytes":140897543538,"opportunisticBytes":110067255285,"totalBytes":255948574720,"freeBytes":97484800000}}
+  ```
+- **durability · request persistence** (2026-12-08T08:45:12.125Z)
+  ```json
+  {"granted":false}
+  ```
+- **durability · write 50 MB** (2026-12-08T08:45:18.430Z)
+  ```json
+  {"writeMs":249,"fileBytes":52527104,"journal":"delete","poolFiles":["/durability.sqlite3"],"storage":{"persisted":false,"usageBytes":125960192,"quotaBytes":10307921511}}
+  ```
+- **durability · release ballast** (2026-12-08T08:45:20.952Z)
+  ```json
+  {"freedBytes":0,"disk":{"importantBytes":140899618354,"totalBytes":255948574720,"opportunisticBytes":110067255285,"freeBytes":97484800000}}
+  ```
+- **durability · release ballast** (2026-12-08T08:45:23.609Z)
+  ```json
+  {"freedBytes":0,"disk":{"freeBytes":97484800000,"opportunisticBytes":110067255285,"totalBytes":255948574720,"importantBytes":140899618354}}
+  ```
+- **durability · request persistence** (2026-12-08T08:45:25.015Z)
+  ```json
+  {"granted":false}
+  ```
+- **durability · write 50 MB** (2026-12-08T08:45:29.609Z)
+  ```json
+  {"writeMs":220,"fileBytes":52527104,"journal":"delete","poolFiles":["/durability.sqlite3"],"storage":{"persisted":false,"usageBytes":192020480,"quotaBytes":10307921511}}
+  ```
+- **durability · verify (baseline)** (2026-12-08T08:45:31.869Z)
+  ```json
+  {"present":true,"ok":true,"integrity":"ok","checked":50,"bad":0,"writtenAt":"2026-12-08T08:45:29.560Z","expectedRows":50,"verifyMs":117,"history":[{"at":"2026-12-08T08:45:31.865Z","ok":1,"note":"baseline"}],"storage":{"persisted":false,"usageBytes":192020480,"quotaBytes":10307921511}}
+  ```
+- **env · boot** (2026-12-08T08:45:45.508Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":true,"files":["/durability.sqlite3"],"capacity":8},"storage":{"persisted":false,"usageBytes":52559872,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"system":"iPadOS 27.2.1","model":"iPad","physicalMemoryBytes":5975736320},"disk":{"opportunisticBytes":110067255285,"freeBytes":97484800000,"totalBytes":255948574720,"importantBytes":140899618354}}
+  ```
+- **durability · verify (after force-quit)** (2026-12-08T08:45:49.171Z)
+  ```json
+  {"present":true,"ok":true,"integrity":"ok","checked":50,"bad":0,"writtenAt":"2026-12-08T08:45:29.560Z","expectedRows":50,"verifyMs":146,"history":[{"at":"2026-12-08T08:45:31.865Z","ok":1,"note":"baseline"},{"at":"2026-12-08T08:45:49.163Z","ok":1,"note":"after force-quit"}],"storage":{"persisted":false,"usageBytes":53608448,"quotaBytes":10307921511}}
+  ```
+- **bench · replay trace** (2026-12-08T08:46:22.474Z)
+  ```json
+  {"dbBytes":5804032,"fetchMs":18,"importMs":6,"coldOpenAndFirstQueryMs":12,"traceMeta":{"generatedAt":"2026-12-08T08:17:51.282Z","resource":{"title":"East of Eden (Steinbeck \"Essentials\")","chars":1208841,"highlights":81},"searchTerm":"the","contextDepths":{"context-off":"off","context-digest":"digest","context-full":"full"},"dbBytes":5804032,"macJs":{"scan":{"medianMs":27.096000000000004,"p95Ms":28.039292000000046,"runs":25},"search":{"medianMs":32.03808300000014,"p95Ms":34.01933400000007,"runs":25},"context-off":{"medianMs":1.4118750000002365,"p95Ms":2.8170420000001286,"runs":25},"context-digest":{"medianMs":2.117083999999977,"p95Ms":3.0231669999998303,"runs":25},"context-full":{"medianMs":1.4160000000001673,"p95Ms":2.959125000000313,"runs":25}}},"results":[{"driver":"wasm-opfs (iPad)","workloads":{"scan":{"statements":16,"rows":260,"medianMs":6.25,"p95Ms":6.75,"minMs":5.5,"runs":15,"repsPerSample":4},"search":{"statements":31,"rows":153,"medianMs":5.5,"p95Ms":6.75,"minMs":5.25,"runs":15,"repsPerSample":4},"context-off":{"statements":6,"rows":72,"medianMs":1.563,"p95Ms":1.688,"minMs":1.563,"runs":15,"repsPerSample":16},"context-digest":{"statements":11,"rows":174,"medianMs":2.688,"p95Ms":2.75,"minMs":2.625,"runs":15,"repsPerSample":16},"context-full":{"statements":6,"rows":72,"medianMs":1.563,"p95Ms":1.625,"minMs":1.5,"runs":15,"repsPerSample":16}}},{"driver":"wasm-memory (iPad)","workloads":{"scan":{"statements":16,"rows":260,"medianMs":5.5,"p95Ms":5.75,"minMs":5.25,"runs":15,"repsPerSample":8},"search":{"statements":31,"rows":153,"medianMs":5.125,"p95Ms":5.25,"minMs":4.875,"runs":15,"repsPerSample":8},"context-off":{"statements":6,"rows":72,"medianMs":1.5,"p95Ms":1.563,"minMs":1.438,"runs":15,"repsPerSample":16},"context-digest":{"statements":11,"rows":174,"medianMs":2.563,"p95Ms":2.625,"minMs":2.563,"runs":15,"repsPerSample":16},"context-full":{"statements":6,"rows":72,"medianMs":1.5,"p95Ms":1.563,"minMs":1.438,"runs":15,"repsPerSample":16}}}]}
+  ```
+- **render · epub transports** (2026-12-08T08:46:58.486Z)
+  ```json
+  {"arraybuffer":{"ok":true,"readyMs":38,"displayMs":111,"sections":14},"blob-url":{"ok":true,"readyMs":9,"displayMs":62,"sections":14},"api-fetch-interceptor-only":{"ok":false,"error":"timeout after 10000 ms (book.ready); fetch interceptor hits: 0"},"api-xhr-shim":{"ok":true,"readyMs":18,"displayMs":81,"sections":14,"xhrHits":1}}
+  ```
+- **render · epub transports** (2026-12-08T08:47:08.163Z)
+  ```json
+  {"arraybuffer":{"ok":true,"readyMs":15,"displayMs":85,"sections":14},"blob-url":{"ok":true,"readyMs":9,"displayMs":74,"sections":14},"api-fetch-interceptor-only":{"ok":false,"error":"timeout after 10000 ms (book.ready); fetch interceptor hits: 0"},"api-xhr-shim":{"ok":true,"readyMs":13,"displayMs":80,"sections":14,"xhrHits":1}}
+  ```
+- **render · programmatic highlight** (2026-12-08T08:47:12.638Z)
+  ```json
+  {"cfi":"epubcfi(/6/6!/4/2[pgepubid00003]/4[chap01]/2,/1:0,/1:1)","marks":1,"ok":true}
+  ```
+- **render · programmatic highlight** (2026-12-08T08:47:26.571Z)
+  ```json
+  {"cfi":"epubcfi(/6/6!/4/2[pgepubid00003]/4[chap01]/2,/1:0,/1:1)","marks":2,"ok":true}
+  ```
+- **render · programmatic highlight** (2026-12-08T08:47:44.912Z)
+  ```json
+  {"cfi":"epubcfi(/6/6!/4/2[pgepubid00003]/4[chap01]/2,/1:0,/1:1)","marks":3,"ok":true}
+  ```
+- **render · programmatic highlight** (2026-12-08T08:47:52.665Z)
+  ```json
+  {"cfi":"epubcfi(/6/6!/4/2[pgepubid00003]/4[chap01]/2,/1:0,/1:1)","marks":4,"ok":true}
+  ```
+- **render · page snapshot** (2026-12-08T08:47:56.185Z)
+  ```json
+  {"ok":false,"captureMs":88,"tainted":false,"extentOk":true,"viewportCss":{"w":1126,"h":515,"scrollX":4504},"dpr":2,"scale":1.5,"expected":{"w":1689,"h":773},"image":{"w":1689,"h":773},"paper":"rgb(248,248,248)","inkPct":5.75,"transparentPct":4.62,"inkRows":{"first":43,"last":547,"of":773}}
+  ```
+- **render · programmatic highlight** (2026-12-08T08:48:25.331Z)
+  ```json
+  {"cfi":"epubcfi(/6/6!/4/2[pgepubid00003]/4[chap01]/2,/1:0,/1:1)","marks":5,"ok":true}
+  ```
+- **render · pdf.js page 1** (2026-12-08T08:48:27.471Z)
+  ```json
+  {"ok":true,"pages":2,"openMs":75,"renderPage1Ms":34,"textItems":1,"workerSrc":"capacitor://localhost/assets/pdf.worker.min-B5Yc7dP4.mjs"}
+  ```
+- **render · observed: selection-handles** (2026-12-08T08:48:35.645Z)
+  ```json
+  {"answer":"yes","note":""}
+  ```
+- **render · observed: native-menu** (2026-12-08T08:48:38.259Z)
+  ```json
+  {"answer":"yes","note":""}
+  ```
+- **render · observed: callout** (2026-12-08T08:49:01.817Z)
+  ```json
+  {"answer":"no","note":"ios menu only, "}
+  ```
+- **render · observed: callout-highlight** (2026-12-08T08:49:15.859Z)
+  ```json
+  {"answer":"no","note":"no callout menu so no manual highlight"}
+  ```
+- **render · observed: snapshot-fidelity** (2026-12-08T08:49:23.054Z)
+  ```json
+  {"answer":"yes","note":""}
+  ```
+- **env · boot** (2026-12-08T09:08:26.759Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":true,"files":["/durability.sqlite3","/bench.sqlite3"],"capacity":8},"storage":{"persisted":false,"usageBytes":58363904,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"physicalMemoryBytes":5975736320,"system":"iPadOS 27.2.1","model":"iPad"},"disk":{"importantBytes":140899618354,"totalBytes":255948574720,"opportunisticBytes":110067255285,"freeBytes":97484800000}}
+  ```
+- **memory · open real app** (2026-12-08T09:08:41.980Z)
+  ```json
+  {"url":"https://macbook-air-3.tailc07862.ts.net/"}
+  ```
+- **env · boot** (2026-12-08T09:11:05.536Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":false,"error":"OPFS SAH pool unavailable: InvalidStateError: The object is in an invalid state."},"storage":{"persisted":false,"usageBytes":58363904,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"system":"iPadOS 27.2.1","model":"iPad","physicalMemoryBytes":5975736320},"disk":{"freeBytes":97484800000,"importantBytes":140899618354,"opportunisticBytes":110067255285,"totalBytes":255948574720}}
+  ```
+- **memory · open real app** (2026-12-08T09:11:36.513Z)
+  ```json
+  {"url":"https://macbook-air-3.tailc07862.ts.net/"}
+  ```
+- **env · boot** (2026-12-08T09:12:01.101Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":true,"files":["/durability.sqlite3","/bench.sqlite3"],"capacity":8},"storage":{"persisted":false,"usageBytes":58363904,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"system":"iPadOS 27.2.1","model":"iPad","physicalMemoryBytes":5975736320},"disk":{"freeBytes":97484800000,"opportunisticBytes":110067255285,"importantBytes":140899618354,"totalBytes":255948574720}}
+  ```
+- **memory · observed: desk** (2026-12-08T09:12:06.625Z)
+  ```json
+  {"answer":"yes","note":""}
+  ```
+- **memory · open real app** (2026-12-08T09:12:10.313Z)
+  ```json
+  {"url":"https://macbook-air-3.tailc07862.ts.net/"}
+  ```
+- **env · boot** (2026-12-08T09:13:06.372Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":false,"error":"OPFS SAH pool unavailable: InvalidStateError: The object is in an invalid state."},"storage":{"persisted":false,"usageBytes":58363904,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"system":"iPadOS 27.2.1","physicalMemoryBytes":5975736320,"model":"iPad"},"disk":{"opportunisticBytes":110067255285,"freeBytes":97484800000,"importantBytes":140899618354,"totalBytes":255948574720}}
+  ```
+- **memory · observed: desk** (2026-12-08T09:13:13.872Z)
+  ```json
+  {"answer":"yes","note":""}
+  ```
+- **memory · observed: shelf** (2026-12-08T09:13:16.113Z)
+  ```json
+  {"answer":"yes","note":""}
+  ```
+- **memory · observed: page-turn** (2026-12-08T09:13:50.244Z)
+  ```json
+  {"answer":"no","note":"works but not touch ootimised at all, turning does not track finger, page doesnt pinxh up at bdry. but yes functionality exists"}
+  ```
+- **memory · observed: real-highlight** (2026-12-08T09:14:04.249Z)
+  ```json
+  {"answer":"no","note":"like above system ios menu appears"}
+  ```
+- **memory · observed: real-snapshot** (2026-12-08T09:14:09.409Z)
+  ```json
+  {"answer":"yes","note":""}
+  ```
+
+
+  ### Round 2
+  ### M50 spike results
+
+_iPad iPadOS 27.2.1 · RAM 5699 MB · SQLite 3.54.1 · SAH pool ok · persisted false · quota 9830 MB · disk free 92969 MB_
+
+- **durability · request persistence** (2026-12-08T09:25:12.952Z)
+  ```json
+  {"granted":false}
+  ```
+- **durability · write 50 MB** (2026-12-08T09:25:14.252Z)
+  ```json
+  {"writeMs":226,"fileBytes":52527104,"journal":"delete","poolFiles":["/bench.sqlite3","/durability.sqlite3"],"storage":{"persisted":false,"usageBytes":210309120,"quotaBytes":10307921511}}
+  ```
+- **durability · verify (baseline)** (2026-12-08T09:25:15.380Z)
+  ```json
+  {"present":true,"ok":true,"integrity":"ok","checked":50,"bad":0,"writtenAt":"2026-12-08T09:25:14.204Z","expectedRows":50,"verifyMs":128,"history":[{"at":"2026-12-08T09:25:15.376Z","ok":1,"note":"baseline"}],"storage":{"persisted":false,"usageBytes":210309120,"quotaBytes":10307921511}}
+  ```
+- **durability · fill disk (leave 500 MB)** (2026-12-08T09:25:18.864Z)
+  ```json
+  {"disk":{"freeBytes":97484800000,"importantBytes":140899618354,"opportunisticBytes":110067255285,"totalBytes":255948574720},"stopReason":"reached floor","writtenBytes":0,"seconds":0.07158899307250977}
+  ```
+- **env · boot** (2026-12-08T09:29:05.378Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":true,"files":["/bench.sqlite3","/durability.sqlite3"],"capacity":8},"storage":{"persisted":false,"usageBytes":58363904,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"system":"iPadOS 27.2.1","physicalMemoryBytes":5975736320,"model":"iPad"},"disk":{"opportunisticBytes":110067255285,"freeBytes":97484800000,"totalBytes":255948574720,"importantBytes":140899618354}}
+  ```
+- **durability · request persistence** (2026-12-08T09:29:07.085Z)
+  ```json
+  {"granted":false}
+  ```
+- **durability · release ballast** (2026-12-08T09:29:27.150Z)
+  ```json
+  {"freedBytes":5368709120,"disk":{"totalBytes":255948574720,"importantBytes":140908248626,"freeBytes":97484800000,"opportunisticBytes":110073933445}}
+  ```
+- **durability · fill disk (leave 500 MB)** (2026-12-08T09:38:20.365Z)
+  ```json
+  {"purgedByIOSBytes":-37310480384,"writeRetries":31,"diskBefore":{"totalBytes":255948574720,"opportunisticBytes":110067255285,"freeBytes":97484800000,"importantBytes":140899618354},"minRawFreeBytes":153600000,"seconds":547.3768249750137,"disk":{"opportunisticBytes":12768022101,"importantBytes":42755921378,"totalBytes":255948574720,"freeBytes":178995200},"stopReason":"write failed after retries: You can’t save the file “ballast-D18ABED8-BA6A-4D49-9B27-3CA80C1F16CF.bin” because the volume “User” is out of space.","writtenBytes":59995324416}
+  ```
+- **durability · fill disk (leave 500 MB)** (2026-12-08T09:38:20.951Z)
+  ```json
+  {"purgedByIOSBytes":-42824941568,"writeRetries":31,"diskBefore":{"importantBytes":136776625714,"totalBytes":255948574720,"freeBytes":94208000000,"opportunisticBytes":106797133445},"minRawFreeBytes":156876800,"seconds":526.3092819452286,"disk":{"opportunisticBytes":12768022101,"freeBytes":178995200,"totalBytes":255948574720,"importantBytes":42755921378},"stopReason":"write failed after retries: You can’t save the file “ballast-37265B98-3194-4A38-8589-7DB0E22C8B6B.bin” because the volume “User” is out of space.","writtenBytes":51204063232}
+  ```
+- **durability · release ballast** (2026-12-08T09:40:44.304Z)
+  ```json
+  {"freedBytes":105830678528,"disk":{"freeBytes":108544000000,"opportunisticBytes":110682893909,"importantBytes":139539199650,"totalBytes":255948574720}}
+  ```
+
+  ### M50 spike results 3
+
+_iPad iPadOS 27.2.1 · RAM 5699 MB · SQLite 3.54.1 · SAH pool FAILED: OPFS SAH pool unavailable: InvalidStateError: The object is in an invalid state. · persisted false · quota 9830 MB · disk free 133203 MB_
+
+- **durability · request persistence** (2026-12-08T09:25:12.952Z)
+  ```json
+  {"granted":false}
+  ```
+- **durability · write 50 MB** (2026-12-08T09:25:14.252Z)
+  ```json
+  {"writeMs":226,"fileBytes":52527104,"journal":"delete","poolFiles":["/bench.sqlite3","/durability.sqlite3"],"storage":{"persisted":false,"usageBytes":210309120,"quotaBytes":10307921511}}
+  ```
+- **durability · verify (baseline)** (2026-12-08T09:25:15.380Z)
+  ```json
+  {"present":true,"ok":true,"integrity":"ok","checked":50,"bad":0,"writtenAt":"2026-12-08T09:25:14.204Z","expectedRows":50,"verifyMs":128,"history":[{"at":"2026-12-08T09:25:15.376Z","ok":1,"note":"baseline"}],"storage":{"persisted":false,"usageBytes":210309120,"quotaBytes":10307921511}}
+  ```
+- **durability · fill disk (leave 500 MB)** (2026-12-08T09:25:18.864Z)
+  ```json
+  {"disk":{"freeBytes":97484800000,"importantBytes":140899618354,"opportunisticBytes":110067255285,"totalBytes":255948574720},"stopReason":"reached floor","writtenBytes":0,"seconds":0.07158899307250977}
+  ```
+- **env · boot** (2026-12-08T09:29:05.378Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":true,"files":["/bench.sqlite3","/durability.sqlite3"],"capacity":8},"storage":{"persisted":false,"usageBytes":58363904,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"system":"iPadOS 27.2.1","physicalMemoryBytes":5975736320,"model":"iPad"},"disk":{"opportunisticBytes":110067255285,"freeBytes":97484800000,"totalBytes":255948574720,"importantBytes":140899618354}}
+  ```
+- **durability · request persistence** (2026-12-08T09:29:07.085Z)
+  ```json
+  {"granted":false}
+  ```
+- **durability · release ballast** (2026-12-08T09:29:27.150Z)
+  ```json
+  {"freedBytes":5368709120,"disk":{"totalBytes":255948574720,"importantBytes":140908248626,"freeBytes":97484800000,"opportunisticBytes":110073933445}}
+  ```
+- **durability · fill disk (leave 500 MB)** (2026-12-08T09:38:20.365Z)
+  ```json
+  {"purgedByIOSBytes":-37310480384,"writeRetries":31,"diskBefore":{"totalBytes":255948574720,"opportunisticBytes":110067255285,"freeBytes":97484800000,"importantBytes":140899618354},"minRawFreeBytes":153600000,"seconds":547.3768249750137,"disk":{"opportunisticBytes":12768022101,"importantBytes":42755921378,"totalBytes":255948574720,"freeBytes":178995200},"stopReason":"write failed after retries: You can’t save the file “ballast-D18ABED8-BA6A-4D49-9B27-3CA80C1F16CF.bin” because the volume “User” is out of space.","writtenBytes":59995324416}
+  ```
+- **durability · fill disk (leave 500 MB)** (2026-12-08T09:38:20.951Z)
+  ```json
+  {"purgedByIOSBytes":-42824941568,"writeRetries":31,"diskBefore":{"importantBytes":136776625714,"totalBytes":255948574720,"freeBytes":94208000000,"opportunisticBytes":106797133445},"minRawFreeBytes":156876800,"seconds":526.3092819452286,"disk":{"opportunisticBytes":12768022101,"freeBytes":178995200,"totalBytes":255948574720,"importantBytes":42755921378},"stopReason":"write failed after retries: You can’t save the file “ballast-37265B98-3194-4A38-8589-7DB0E22C8B6B.bin” because the volume “User” is out of space.","writtenBytes":51204063232}
+  ```
+- **durability · release ballast** (2026-12-08T09:40:44.304Z)
+  ```json
+  {"freedBytes":105830678528,"disk":{"freeBytes":108544000000,"opportunisticBytes":110682893909,"importantBytes":139539199650,"totalBytes":255948574720}}
+  ```
+- **durability · release ballast** (2026-12-08T09:47:17.535Z)
+  ```json
+  {"freedBytes":0,"disk":{"opportunisticBytes":110682898005,"importantBytes":139553601186,"totalBytes":255948574720,"freeBytes":108544000000}}
+  ```
+- **env · boot** (2026-12-08T09:47:49.018Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":true,"files":["/bench.sqlite3","/durability.sqlite3"],"capacity":8},"storage":{"persisted":false,"usageBytes":58363904,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"system":"iPadOS 27.2.1","physicalMemoryBytes":5975736320,"model":"iPad"},"disk":{"importantBytes":139553003170,"totalBytes":255948574720,"freeBytes":108544000000,"opportunisticBytes":110682898005}}
+  ```
+- **durability · request persistence** (2026-12-08T09:48:14.467Z)
+  ```json
+  {"granted":false}
+  ```
+- **durability · write 50 MB** (2026-12-08T09:48:16.398Z)
+  ```json
+  {"writeMs":257,"fileBytes":52527104,"journal":"delete","poolFiles":["/bench.sqlite3","/durability.sqlite3"],"storage":{"persisted":false,"usageBytes":77139968,"quotaBytes":10307921511}}
+  ```
+- **durability · verify (baseline)** (2026-12-08T09:48:18.212Z)
+  ```json
+  {"present":true,"ok":true,"integrity":"ok","checked":50,"bad":0,"writtenAt":"2026-12-08T09:48:16.335Z","expectedRows":50,"verifyMs":116,"history":[{"at":"2026-12-08T09:48:18.208Z","ok":1,"note":"baseline"}],"storage":{"persisted":false,"usageBytes":78188544,"quotaBytes":10307921511}}
+  ```
+- **durability · release ballast** (2026-12-08T09:48:21.233Z)
+  ```json
+  {"freedBytes":0,"disk":{"totalBytes":255948574720,"opportunisticBytes":110682898005,"freeBytes":108544000000,"importantBytes":139555133546}}
+  ```
+- **durability · fill disk (leave 500 MB)** (2026-12-08T10:05:09.799Z)
+  ```json
+  {"minRawFreeBytes":122060800,"seconds":982.4662139415741,"stopReason":"write failed after retries: You can’t save the file “ballast-DCBDAA23-0DD9-4417-8DC6-45AD265D1CB9.bin” because the volume “User” is out of space.","writeRetries":31,"purgedByIOSBytes":31230853120,"writtenBytes":139586437120,"disk":{"freeBytes":188416000,"importantBytes":696252544,"totalBytes":255948574720,"opportunisticBytes":0},"diskBefore":{"importantBytes":139555133546,"opportunisticBytes":110682898005,"freeBytes":108544000000,"totalBytes":255948574720}}
+  ```
+- **durability · verify (after pressure)** (2026-12-08T10:06:43.600Z)
+  ```json
+  {"present":true,"ok":true,"integrity":"ok","checked":50,"bad":0,"writtenAt":"2026-12-08T09:48:16.335Z","expectedRows":50,"verifyMs":230,"history":[{"at":"2026-12-08T09:48:18.208Z","ok":1,"note":"baseline"},{"at":"2026-12-08T10:06:43.590Z","ok":1,"note":"after pressure"}],"storage":{"persisted":false,"usageBytes":78188544,"quotaBytes":10307921511}}
+  ```
+- **durability · release ballast** (2026-12-08T10:07:25.317Z)
+  ```json
+  {"freedBytes":139586437120,"disk":{"freeBytes":139673600000,"opportunisticBytes":132412871312,"importantBytes":140191167072,"totalBytes":255948574720}}
+  ```
+- **memory · open real app** (2026-12-08T10:09:14.160Z)
+  ```json
+  {"url":"https://macbook-air-3.tailc07862.ts.net/"}
+  ```
+- **memory · open real app** (2026-12-08T10:11:21.036Z)
+  ```json
+  {"url":"https://macbook-air-3.tailc07862.ts.net/"}
+  ```
+- **env · boot** (2026-12-08T10:11:43.184Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":false,"error":"OPFS SAH pool unavailable: InvalidStateError: The object is in an invalid state."},"storage":{"persisted":false,"usageBytes":78188544,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"physicalMemoryBytes":5975736320,"system":"iPadOS 27.2.1","model":"iPad"},"disk":{"totalBytes":255948574720,"freeBytes":139673600000,"importantBytes":140191072864,"opportunisticBytes":132412871312}}
+  ```
+### M50 verdict (rounds 1–4 read together) — 2026-12-08
+
+Device: iPad, iPadOS 27.2.1, 5.7 GB RAM, 256 GB. All four boxes are answered: **M50 passes.**
+
+**1. OPFS durability: yes.** The 50 MB database came back intact (integrity `ok`, 50/50
+checksums) after a force-quit, a reboot and real storage pressure. `persist()` was refused
+every time (`granted: false`), so durability does not depend on it.
+- *Round 1's pressure leg did not test pressure.* It filled to the **raw** free floor
+  (`volumeAvailableCapacity`), which left 46.8 GB that iOS could have purged but never did:
+  "important" capacity fell by exactly what was written. Round 2 ran two fills at once and
+  a Release mid-fill, so its accounting is void. Both are spike bugs, now fixed.
+- **Round 3 is the real one:** 139.6 GB written in 982 s, against "important" capacity. iOS
+  **purged 31.2 GB** from elsewhere. "Important" capacity reached 0.70 GB and opportunistic
+  capacity reached **0**, so iOS had nothing left it was willing to purge. It then refused
+  writes ("volume 'User' is out of space", 31 retries 2 s apart). Verify, run **while the disk
+  was still full**, came back intact. After Release, raw free was 139.7 GB against 108.5 GB
+  before the fill, which agrees with the 31 GB iOS purged.
+- *Also seen:* iOS's "important" figure is a forecast, not a promise. In round 2 it refused
+  writes while still claiming 42.8 GB was reclaimable. Any space-related UI should treat a
+  write failure as the answer.
+- **Residual risk, recorded, not chased:** the pressure came from the spike itself, in the
+  foreground, and iOS does not evict a foreground app to serve that app. The untested case
+  is another app needing space while ours is in the background. The data sits under
+  `Library/WebKit/WebsiteData`, outside `Library/Caches`, where the system purge works. That
+  location is believed to be safe, not proven. Backstops: sync (M55) and IPAD.md §1's native
+  SQLite fallback. The 7-day-idle case is also untested: leave the spike unopened for
+  8+ days, then press Verify.
+
+**2. WASM SQLite speed: yes.** Median per run, iPad OPFS against Mac `better-sqlite3`, on the
+same 70-statement trace (East of Eden): scan 6.25 against 1.91 ms (3.3×), search 5.5 against
+1.81 ms (3.0×), context off/digest/full 1.56/2.69/1.56 against 1.38/1.52/1.36 ms. Cold open
+plus first query: 12 ms. On the Mac, the JS around these queries is 27–32 ms, so SQLite stays
+the minority cost even at 3×. In-memory WASM is only ~10% faster than OPFS, so OPFS costs
+little.
+
+**3. epub.js and pdf.js inside `WKWebView`: yes, with findings.**
+- **A fetch-only `/api` interceptor gets 0 hits on the device too**, and `book.ready` never
+  resolves. ArrayBuffer (readyMs 15–40), blob URL (9–12) and the XHR shim (13–25, 1 XHR hit)
+  all open the book. They were run on a 42-section real book and on the fixture. → IPAD.md §3.3
+  must name XHR. The recommendation is the XHR shim, because it lives entirely in the iOS host
+  and `EpubRenderer` does not change. *Decision pending, not amended here.*
+- pdf.js: opens in 75–81 ms, page 1 renders in 34–35 ms, with a module worker from
+  `capacitor://`.
+- Programmatic highlight paints (marks-pane count increments).
+- **Page snapshot: right by eye on the device** (operator yes, spike and real reader), so the
+  simulator's 1.25× magnify-and-crop does **not** reproduce. The automated check still says
+  `ok: false`, because **4.62% of pixels are transparent** (1689×773, dpr 2, scale 1.5,
+  scrollX 4504). A transparent strip would show as a hole in the curl. Locate it before M54.
+- **Our selection callout never appears; only the iOS edit menu does.** That is true in the
+  spike, in the real reader in the app, **and in iPad Safari**. So it is unfinished M31 C
+  work (M31 C was "built with no touch-capable device"), not a `WKWebView` difference. Same
+  for the curl not following the finger and not pinching up at the boundary. → A new M31
+  follow-up milestone, driven on the iPad in Safari, before M54. *Not scheduled here.*
+- WKWebView reports a **desktop Mac user agent** (`Macintosh; Intel Mac OS X 10_15_7`).
+  Nothing may detect the iPad by UA.
+
+**4. Memory: yes.** Round 4 (Web Inspector Timelines, ~80 s of activity in the real app): the
+Desk, page flips, a search, long jumps up and down the book, then a second book.
+- **Peak 751 MB** (about 13% of the device's 5.7 GB), CPU max 104%. No WebView reload: the
+  inspector stayed attached the whole session, and a WebContent kill would have detached it.
+  The operator saw no reload either.
+- *The shape:* the JS-heap band is nearly flat. The total climbs quickly over the first ~20 s,
+  then creeps upward slowly, with sawtooth drops. That looks like caches filling, not a runaway.
+  It is still not a proven plateau, so WebGL memory over a long session belongs to M54, which
+  already names it.
+- *Gaps accepted:* round 1's earlier recording (474 MB, ~13 s) and round 4's are the numbers.
+  The load log was still not recorded in round 4: none appears in the results, so either the
+  rebuilt spike was not installed or **Show load log** was not pressed. The attached inspector
+  stands in for it.
+
+**Outside the gate's four questions, and the biggest finding: the reader runs at ~5 fps with
+high latency on the iPad.** The operator saw rendering as the slow part, page flips most of
+all, while jumping around the book felt fine. The timeline agrees: Layout & Rendering is
+nearly continuous, and CPU sits at ~100%, which is one core saturated on the main thread.
+- **This number is pessimistic, and how much is unknown.** It was the **Vite dev server**
+  (unbundled modules, React development mode), over Tailscale, with Timelines recording
+  screenshots. Each of those costs real frame time.
+- **Before M53 invests in the iOS host**, measure a production build (`pnpm build`, served by
+  the server) in iPad Safari, with no inspector attached. If page flips are still far from
+  smooth, that is reader performance work. It would land in the M31 touch follow-up or M54,
+  and it applies to iPad Safari today, whatever happens to the app.
+
+**Found along the way: the SAH pool fails to install right after the real app** —
+`InvalidStateError` on 3 of 6 returns from the real app (09:11, 09:13, 10:11), and fine on
+the next boot. The pool takes exclusive locks on its files, and the page that just left still
+holds them. The shipped app meets the same thing after any WebContent reload, a memory kill
+included. → **M53 must retry the pool install with backoff, never fail on the first error.**
+Otherwise it surfaces as an occasional empty library.
+
+**Spike fixes this session:** `allowedHosts: [".ts.net"]` in `web/vite.config.ts` (a dev
+server for the iPad, which M53's dev loop also needs). In the spike: fill against "important"
+capacity, read Int64 values through `NSNumber`, retry writes, report `purgedByIOSBytes`, lock
+Fill/Release during a fill, record the load log.
+
+### M50 spike results 4
+
+_iPad iPadOS 27.2.1 · RAM 5699 MB · SQLite 3.54.1 · SAH pool ok · persisted false · quota 9830 MB · disk free 133203 MB_
+
+- **durability · request persistence** (2026-12-08T09:25:12.952Z)
+  ```json
+  {"granted":false}
+  ```
+- **durability · write 50 MB** (2026-12-08T09:25:14.252Z)
+  ```json
+  {"writeMs":226,"fileBytes":52527104,"journal":"delete","poolFiles":["/bench.sqlite3","/durability.sqlite3"],"storage":{"persisted":false,"usageBytes":210309120,"quotaBytes":10307921511}}
+  ```
+- **durability · verify (baseline)** (2026-12-08T09:25:15.380Z)
+  ```json
+  {"present":true,"ok":true,"integrity":"ok","checked":50,"bad":0,"writtenAt":"2026-12-08T09:25:14.204Z","expectedRows":50,"verifyMs":128,"history":[{"at":"2026-12-08T09:25:15.376Z","ok":1,"note":"baseline"}],"storage":{"persisted":false,"usageBytes":210309120,"quotaBytes":10307921511}}
+  ```
+- **durability · fill disk (leave 500 MB)** (2026-12-08T09:25:18.864Z)
+  ```json
+  {"disk":{"freeBytes":97484800000,"importantBytes":140899618354,"opportunisticBytes":110067255285,"totalBytes":255948574720},"stopReason":"reached floor","writtenBytes":0,"seconds":0.07158899307250977}
+  ```
+- **env · boot** (2026-12-08T09:29:05.378Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":true,"files":["/bench.sqlite3","/durability.sqlite3"],"capacity":8},"storage":{"persisted":false,"usageBytes":58363904,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"system":"iPadOS 27.2.1","physicalMemoryBytes":5975736320,"model":"iPad"},"disk":{"opportunisticBytes":110067255285,"freeBytes":97484800000,"totalBytes":255948574720,"importantBytes":140899618354}}
+  ```
+- **durability · request persistence** (2026-12-08T09:29:07.085Z)
+  ```json
+  {"granted":false}
+  ```
+- **durability · release ballast** (2026-12-08T09:29:27.150Z)
+  ```json
+  {"freedBytes":5368709120,"disk":{"totalBytes":255948574720,"importantBytes":140908248626,"freeBytes":97484800000,"opportunisticBytes":110073933445}}
+  ```
+- **durability · fill disk (leave 500 MB)** (2026-12-08T09:38:20.365Z)
+  ```json
+  {"purgedByIOSBytes":-37310480384,"writeRetries":31,"diskBefore":{"totalBytes":255948574720,"opportunisticBytes":110067255285,"freeBytes":97484800000,"importantBytes":140899618354},"minRawFreeBytes":153600000,"seconds":547.3768249750137,"disk":{"opportunisticBytes":12768022101,"importantBytes":42755921378,"totalBytes":255948574720,"freeBytes":178995200},"stopReason":"write failed after retries: You can’t save the file “ballast-D18ABED8-BA6A-4D49-9B27-3CA80C1F16CF.bin” because the volume “User” is out of space.","writtenBytes":59995324416}
+  ```
+- **durability · fill disk (leave 500 MB)** (2026-12-08T09:38:20.951Z)
+  ```json
+  {"purgedByIOSBytes":-42824941568,"writeRetries":31,"diskBefore":{"importantBytes":136776625714,"totalBytes":255948574720,"freeBytes":94208000000,"opportunisticBytes":106797133445},"minRawFreeBytes":156876800,"seconds":526.3092819452286,"disk":{"opportunisticBytes":12768022101,"freeBytes":178995200,"totalBytes":255948574720,"importantBytes":42755921378},"stopReason":"write failed after retries: You can’t save the file “ballast-37265B98-3194-4A38-8589-7DB0E22C8B6B.bin” because the volume “User” is out of space.","writtenBytes":51204063232}
+  ```
+- **durability · release ballast** (2026-12-08T09:40:44.304Z)
+  ```json
+  {"freedBytes":105830678528,"disk":{"freeBytes":108544000000,"opportunisticBytes":110682893909,"importantBytes":139539199650,"totalBytes":255948574720}}
+  ```
+- **durability · release ballast** (2026-12-08T09:47:17.535Z)
+  ```json
+  {"freedBytes":0,"disk":{"opportunisticBytes":110682898005,"importantBytes":139553601186,"totalBytes":255948574720,"freeBytes":108544000000}}
+  ```
+- **env · boot** (2026-12-08T09:47:49.018Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":true,"files":["/bench.sqlite3","/durability.sqlite3"],"capacity":8},"storage":{"persisted":false,"usageBytes":58363904,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"system":"iPadOS 27.2.1","physicalMemoryBytes":5975736320,"model":"iPad"},"disk":{"importantBytes":139553003170,"totalBytes":255948574720,"freeBytes":108544000000,"opportunisticBytes":110682898005}}
+  ```
+- **durability · request persistence** (2026-12-08T09:48:14.467Z)
+  ```json
+  {"granted":false}
+  ```
+- **durability · write 50 MB** (2026-12-08T09:48:16.398Z)
+  ```json
+  {"writeMs":257,"fileBytes":52527104,"journal":"delete","poolFiles":["/bench.sqlite3","/durability.sqlite3"],"storage":{"persisted":false,"usageBytes":77139968,"quotaBytes":10307921511}}
+  ```
+- **durability · verify (baseline)** (2026-12-08T09:48:18.212Z)
+  ```json
+  {"present":true,"ok":true,"integrity":"ok","checked":50,"bad":0,"writtenAt":"2026-12-08T09:48:16.335Z","expectedRows":50,"verifyMs":116,"history":[{"at":"2026-12-08T09:48:18.208Z","ok":1,"note":"baseline"}],"storage":{"persisted":false,"usageBytes":78188544,"quotaBytes":10307921511}}
+  ```
+- **durability · release ballast** (2026-12-08T09:48:21.233Z)
+  ```json
+  {"freedBytes":0,"disk":{"totalBytes":255948574720,"opportunisticBytes":110682898005,"freeBytes":108544000000,"importantBytes":139555133546}}
+  ```
+- **durability · fill disk (leave 500 MB)** (2026-12-08T10:05:09.799Z)
+  ```json
+  {"minRawFreeBytes":122060800,"seconds":982.4662139415741,"stopReason":"write failed after retries: You can’t save the file “ballast-DCBDAA23-0DD9-4417-8DC6-45AD265D1CB9.bin” because the volume “User” is out of space.","writeRetries":31,"purgedByIOSBytes":31230853120,"writtenBytes":139586437120,"disk":{"freeBytes":188416000,"importantBytes":696252544,"totalBytes":255948574720,"opportunisticBytes":0},"diskBefore":{"importantBytes":139555133546,"opportunisticBytes":110682898005,"freeBytes":108544000000,"totalBytes":255948574720}}
+  ```
+- **durability · verify (after pressure)** (2026-12-08T10:06:43.600Z)
+  ```json
+  {"present":true,"ok":true,"integrity":"ok","checked":50,"bad":0,"writtenAt":"2026-12-08T09:48:16.335Z","expectedRows":50,"verifyMs":230,"history":[{"at":"2026-12-08T09:48:18.208Z","ok":1,"note":"baseline"},{"at":"2026-12-08T10:06:43.590Z","ok":1,"note":"after pressure"}],"storage":{"persisted":false,"usageBytes":78188544,"quotaBytes":10307921511}}
+  ```
+- **durability · release ballast** (2026-12-08T10:07:25.317Z)
+  ```json
+  {"freedBytes":139586437120,"disk":{"freeBytes":139673600000,"opportunisticBytes":132412871312,"importantBytes":140191167072,"totalBytes":255948574720}}
+  ```
+- **memory · open real app** (2026-12-08T10:09:14.160Z)
+  ```json
+  {"url":"https://macbook-air-3.tailc07862.ts.net/"}
+  ```
+- **memory · open real app** (2026-12-08T10:11:21.036Z)
+  ```json
+  {"url":"https://macbook-air-3.tailc07862.ts.net/"}
+  ```
+- **env · boot** (2026-12-08T10:11:43.184Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":false,"error":"OPFS SAH pool unavailable: InvalidStateError: The object is in an invalid state."},"storage":{"persisted":false,"usageBytes":78188544,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"physicalMemoryBytes":5975736320,"system":"iPadOS 27.2.1","model":"iPad"},"disk":{"totalBytes":255948574720,"freeBytes":139673600000,"importantBytes":140191072864,"opportunisticBytes":132412871312}}
+  ```
+- **memory · open real app** (2026-12-08T10:21:32.043Z)
+  ```json
+  {"url":"https://macbook-air-3.tailc07862.ts.net/"}
+  ```
+- **memory · open real app** (2026-12-08T10:23:26.063Z)
+  ```json
+  {"url":"https://macbook-air-3.tailc07862.ts.net/"}
+  ```
+- **env · boot** (2026-12-08T10:25:56.838Z)
+  ```json
+  {"env":{"sqlite":"3.54.1","sahpool":{"ok":true,"files":["/durability.sqlite3","/bench.sqlite3"],"capacity":8},"storage":{"persisted":false,"usageBytes":78188544,"quotaBytes":10307921511},"hardwareConcurrency":8,"userAgent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"},"device":{"system":"iPadOS 27.2.1","physicalMemoryBytes":5975736320,"model":"iPad"},"disk":{"opportunisticBytes":132412871312,"totalBytes":255948574720,"freeBytes":139673600000,"importantBytes":140204166464}}
+  ```
+
+## M50.5 §A — measured on the iPad, in Safari — 2026-12-08
+
+**Setup.** iPad Pro 11" (2nd gen, 120 Hz panel), iPadOS 27.2.1, Safari. Safari's "Prefer Page
+Rendering Updates near 60fps" is **on**, so the ceiling is 60 fps (16.7 ms). Production build
+from `main` at `4a5da19` plus uncommitted docs, served by `node server/dist/index.js` on
+127.0.0.1:5177 and over Tailscale at `https://<mac>.ts.net:8443/` (`tailscale serve
+--https=8443 5177`; the root `:443` still proxies the dev server). Web Inspector Timelines,
+**Screenshots off**, one recording per workload, exported as JSON.
+
+**How frame times were computed.** The export leaves out the Rendering Frames records, so a frame is
+a `requestAnimationFrame` dispatch (vsync-aligned; callbacks within 2 ms are one frame). An
+activity window is a run of frames with gaps under 150 ms and at least 10 frames. Composite
+intervals inside the same windows agree with the rAF numbers within 0.1 ms at the median.
+Script: `frames.mjs` (session scratchpad, not committed).
+
+**Before measuring: books did not open at all.** The in-repo `data/` database stored every
+`resources.file_path` under the old folder name (`Documents/04 - Projects/…`), so `/file` and
+`/cover` returned 404 and the reader waited forever, with frames still running and no error shown. This is item 4 of M51's "found and
+not fixed" below. It is **fixed in the data** (backup `data/marginalia.sqlite.bak-2026-12-08-paths`, then one
+`UPDATE resources SET file_path = replace(...)`, 6 rows). No code changed. **A reader
+bug remains:** a book whose file 404s should show an error state, not hang until reload.
+
+### A1. Frame rate (production build, Screenshots off)
+
+| Workload | Turns / windows | Median | p90 | p95 | p99 | max | > 33 ms |
+|---|---|---|---|---|---|---|---|
+| Curl turns | 8 turns, 232 frames | **16.6** | 27.4 | 34.3 | 52.4 | 67.3 | 5.6% |
+| Slide turns | 7 turns, 201 frames | **16.7** | 16.8 | 16.9 | 41.5 | 70.1 | 2.0% |
+| Open / close, shelf + Desk | 5 windows, 872 frames | **16.7** | 16.8 | 23.7 | 57.3 | **2048** | 2.3% |
+| Search + Scan (two runs) | 13 windows, 392 frames | **16.7** | 17.0 | 34–35 | 93–95 | 98.7 | 5.1% |
+
+(Frame times in ms.)
+
+- **Verdict: A1 passes. B4 is out of scope.** The curl median is 16.6 ms, which is 60 fps, against a 33 ms
+  threshold. M50's ~5 fps came from the dev server with screenshots on. **M53's gate is met.**
+- The workloads were 8 curl turns and 7 slide turns, not 20 each. There are 200+ frames per workload,
+  so the median is solid, but the tail of the distribution is less certain.
+- **The curl's tail comes from the snapshot.** During curls the most expensive self-time is `toDataURL` (93 ms)
+  and `texSubImage2D` (77 ms), and there were 83 GCs in 19 s, against 2 GCs for the slide. That is the
+  per-turn page snapshot (PAGE_CURL.md §5) and its upload. It is not worth fixing at a
+  16.6 ms median. Note it in case p95 ever matters.
+- **Opening a book freezes for 2.0 s and then 1.7 s, and that is shader compilation.** Two
+  `animation-frame-fired` tasks ran 2048 ms and 1713 ms. Sampled self-time is **4.4 s in
+  `getProgramInfoLog`**: three.js links each WebGL program synchronously the first time a
+  material renders, called from the opening's first frames (`BookOpening` chunk). The fix
+  is outside B4's scope and outside `web/src/reader/`: warm the programs off the critical path
+  (`renderer.compileAsync` / `KHR_parallel_shader_compile`) at `reader/preload.ts` time,
+  per settled decision 14's "object permanence is a property of the handoff". **Not
+  decided here.**
+- **Opening the Scan blocks for about 1 s.** Two `message` dispatches of 1005 ms and 993 ms are
+  `scan/heatField.ts`: `mn` (the per-kind `Float32Array` field build) plus 0.7 s of
+  `putImageData`. This is also outside `web/src/reader/`. **Not decided here.**
+- **The operator's verdict, per workload.** Curl and slide: *smooth as frame rate, choppy as a
+  gesture*, because the page does not track the finger (this is B3, not B4), and the curl feels choppier
+  than the slide. Open and close: smooth, apart from the lag and the two freezes above. Scan:
+  noticeable lag (the heat field above). Search: smooth.
+
+### A2. Where the long-press chain stops: before step 1
+
+**Instrumentation.** A temporary `M50.5-DEBUG` patch on the same production build (`vite build
+--sourcemap`). It logs (1) `selectionchange` and raw touch, pointer, click and contextmenu events on each section's
+iframe document, attached through `rendition.hooks.content`, (2) epub.js's `selected`, (3)
+`EpubRenderer.handleSelected` and its early returns, (4) ReaderView's `selected` handler and
+every set or clear of `pendingSelection` with its caller, and (5) the pill's rendered rect, its computed
+opacity and what `elementFromPoint` finds at its centre.
+
+**Result (three long-presses: mid-page, first line, last line).** The only `[M50.5]` lines were
+the load-time `setPendingSelection CLEAR` (the mount reset) and `content hook attached
+section=62`, which proves the patch was live and the hook ran. **Not one iframe event was logged: no
+`selectionchange`, no `touchstart`, no `click`.** Instead the console had **"Blocked script execution
+in 'about:srcdoc' because the document's frame is sandboxed and the 'allow-scripts'
+permission is not set" ×80**, about one per dispatched event.
+
+**Cause.** epub.js 0.3.93 builds each section as a `srcdoc` iframe with `sandbox="allow-same-origin"`,
+and adds `allow-scripts` only under `allowScriptedContent: true` (`managers/views/iframe.js:94`). We
+leave it off (book scripts are untrusted). **WebKit will not invoke a JS event listener whose
+target document is in a script-disabled frame, even when the listener belongs to the parent's realm.**
+Chromium does invoke it, which is why the Mac (Chrome, Electron) never showed this. So in Safari,
+and in `WKWebView` (M50's spike got no callout with plain epub.js for the same reason), **every listener the
+reader attaches inside the page is dead:**
+- epub.js's own `selectionchange` → `selected` path, so the pill never appears. This is the A2 answer: the
+  chain stops before step 1. M31 C3's assumption that "the platform's long-press fires
+  `selected`" was right in Chromium and wrong in WebKit.
+- `handleContentClick` (`ReaderView.tsx`, `doc.addEventListener("click", ...)`): taps on the text
+  do nothing.
+- The iframe-document `TouchGestureState` listeners (`ReaderView.tsx` ~2547). Only touches that
+  start on the stage's `[data-page-surface]` outside the iframe reach the parent-level handler
+  (~1931). **This is very likely much of B3's "the curl does not follow the finger".** Re-check
+  B3's starting point after B1's fix rather than designing around the dead listeners.
+
+**B1 options (recorded, not decided).**
+(a) Add `allow-scripts`, and inject `<meta http-equiv="Content-Security-Policy" content="script-src
+'none'">` into every section (epub.js `hooks.serialize` / `hooks.content`, before the document
+parses), so the book's own scripts stay blocked while the parent's listeners run. To verify: CSP
+`script-src 'none'` must not also suppress parent-realm listeners in WebKit, and inline `on*`
+attributes in the book must stay dead. (b) Listen from the parent only. Rejected on sight:
+`selectionchange` for a selection inside an iframe does not fire on the parent document. (c)
+Render sections without a sandboxed iframe. Out of scope, because it amounts to a renderer rewrite.
+Whichever is chosen, the security reasoning goes in decisions.md, because it changes a default epub.js
+set for safety.
+
+### A3. iOS's edit menu cannot be suppressed from web content
+
+- **Confirmed:** the Copy / Look Up / Translate / Find / Search Web menu appeared on all three
+  selections, so `-webkit-touch-callout: none` does not govern it. Suppressing it is native work for M54.
+- **Placement (screenshots; CSS px ≈ screenshot px ÷ 2):** for a selection on the page's first line
+  and for one on the third line, the menu is **below** the selection, ~15 px under the selection's bottom. For the
+  **last line** of the page (bottom ~85% of the viewport) it **flips above**. The menu is ~40 px tall,
+  spans ~430 px centred on the selection, and covers about two text lines.
+- **So B2's rule:** the pill goes **above** the selection by default, and **below** it when the selection is
+  low enough that iOS flips its menu above. The exact flip threshold is not yet measured: one
+  sample above (last line), two below. Find it while building B2 by selecting progressively lower lines.
+- The native selection handles appeared and are draggable (they are the platform's, unaffected
+  by the dead listeners).
+
+## M50.5 B1 — the pill on a touch selection — 2026-12-09
+
+**Change.** `allowScriptedContent: true` plus `hardenSectionDocument` on
+`book.spine.hooks.content`, which adds a CSP meta first in `<head>` and strips `<script>` and meta
+refresh. Reasoning in decisions.md 2026-12-09 (M50.5 B1). The A2 debug patch (`m505debug.ts`
+and its call sites) is deleted.
+
+**Isolated harness, Playwright 1.61, WebKit 26.5 and Chromium.** A parent page frames a book
+with a head `<script>`, an inline `onclick`, a `javascript:` link and a nested `srcdoc` iframe.
+The parent attaches `click` and `selectionchange`, then clicks and selects.
+
+| | parent listeners heard | book code ran |
+|---|---|---|
+| WebKit, old (`allow-same-origin`) | none (7 "Blocked script execution") | none |
+| WebKit, new (+`allow-scripts` + CSP) | click, selectionchange | none |
+| Chromium, old | click, selectionchange | none |
+| Chromium, new | click, selectionchange | none |
+| control: +`allow-scripts`, no CSP (both) | click, selectionchange | all four |
+
+**The real reader, WebKit with iPad Pro 11 emulation, production build on :5177 (The
+Alchemist).** A native selection was made over a word inside the section document (what a
+long-press leaves).
+- Before the fix: sandbox `allow-same-origin`, **no pill**, a click on the text never reached
+  the section, and 16 "Blocked script execution" lines. This is A2, reproduced on the Mac.
+- After: sandbox `allow-same-origin allow-scripts`, the CSP meta is first in `<head>`, 0 scripts
+  in the section, **the pill appears** above the word, a click on the text reaches
+  `handleContentClick` and dismisses the pill, and 0 blocked-script lines and 0 errors.
+- Playwright's macOS WebKit does not synthesize a click from `touchscreen.tap` (Chromium does),
+  so tap-to-dismiss and the long-press itself are for the device.
+- Gotcha for the next harness: epub.js's paginated iframe is many columns wide, so
+  `iframe.boundingBox()` centres are off-screen. Aim at viewport coordinates.
+
+**Web suite** 735 passing (729 plus 6 for `sectionSandbox.test.ts`). `tsc -b` is clean.
+
+**Still to do on the device (iPad Safari, :8443).** Long-press → pill. Tap → dismisses. Links
+work (`handleLinks` was dead in WebKit too). **Watch B3's touch behaviour freshly**: the
+in-page `TouchGestureState` listeners now run in Safari for the first time, including
+`touchmove`'s non-passive `preventDefault()` for an undeclared single finger. Check that a
+slightly wobbly long-press still selects, rather than being eaten as a swipe candidate. If it is
+eaten, B3 owns the fix.
+
+**On the device (operator, iPad Safari, 2026-12-09).** A long-press shows the pill. A tap dismisses
+it. Links work. A wobbly long-press selects "well enough", so the newly live in-page touch
+listeners do not eat it. Performance is decent with nothing recording. Two findings fed B2:
+iOS's menu sometimes covers the pill, and on a selection at the page's edge the pill stayed
+centred on it and ran past the window. **Lost: highlighting across a page boundary on touch**
+(see "Cross-page selection on touch" below).
+
+## M50.5 B2 — the pill beside iOS's menu, inside the window — 2026-12-09
+
+**Change.** `askPillPlacement.ts`: a touch selection puts the pill **above**, or **below** once
+the selection's bottom is past `IOS_MENU_FLIP_FRACTION` (0.75) of the viewport, opposite where
+A3 saw iOS draw its menu. A mouse or trackpad selection is always above, as before. The input is
+tracked per event: a `touchstart` means touch, and a `mousedown` more than 1 s after the last
+touchstart means mouse, since iOS synthesizes mouse events after a tap. Listeners sit on the
+window and on every section document. `AskPill` measures itself before paint and nudges by
+margin so it stays 8 px inside the window on both axes (`edgeNudge`). This replaces
+ReaderView's old ±40 px clamp, which ignored the pill's ~370 px width.
+
+**WebKit, iPad Pro 11 emulation (834×1194), production build, The Alchemist.**
+
+| input | selection | pill x | pill y | side | inside window |
+|---|---|---|---|---|---|
+| touch | first line, first word (x=171) | 8–379 | 194–234 | above | yes |
+| touch | first line, last word (x=636) | 455–826 | 193–232 | above | yes |
+| touch | line at ~80% (y=962) | 455–826 | 990–1030 | below | yes |
+| touch | last line (y=1003) | 455–826 | 1032–1071 | below | yes |
+| mouse | same four | same x | 194 / 193 / 915 / 956 | above | yes |
+
+Web suite 742 passing. `tsc -b` is clean.
+
+**Open: calibrate the flip line on the device.** 0.75 is an estimate from A3's three samples.
+Select progressively lower lines and note the lowest line where iOS's menu is still below the
+selection. That line's bottom ÷ the viewport height is the constant.
+
+**Calibrated on the device (operator, 2026-12-09):** iOS moves its menu above the selection from
+**halfway** down the viewport, so `IOS_MENU_FLIP_FRACTION = 0.5`. The operator asked that, where there
+is no iOS menu (mouse, trackpad, and the app once M54 suppresses it), the pill stays above unless
+the selection is too close to the top (`PILL_CLEARANCE_PX` 56). That is now the rule for a mouse too.
+Before, a selection near the top got the pill clamped over the text. `HOST_SHOWS_EDIT_MENU` is the
+constant M54 replaces with a host capability.
+
+## M50.5 B3 — the page follows the finger — 2026-12-09
+
+**Change.** See decisions.md 2026-12-09 (M50.5 B3). The touch state machine moved verbatim to
+`touchGesture.ts` and got 13 tests (none existed). ReaderView: 4,790 lines before B2, 4,584 after (`touchGesture.ts` is 332).
+
+**Driven in the real reader, production build on :5177, The Alchemist.** Chromium via CDP
+`Input.dispatchTouchEvent`: real touch input, routed into the section iframe as a finger's is.
+iPad-sized context (834×1194, mobile, touch), `pageTransition: curl`. Pages are from the footer.
+
+| gesture | result |
+|---|---|
+| tap | no turn |
+| 40px drag on text, release | falls back |
+| long drag left on text | turns forward exactly one page |
+| long drag right | turns back exactly one page |
+| 3px at the outer edge, release | falls back |
+| from the outer edge, far | turns forward one |
+| from the left edge, drag right | turns back one |
+| 8px wobble on text | nothing |
+| slow 40-step drag, then back | forward one, back one |
+| held at 1/3, 2/3 and full travel, brought back short | the curl tracks the finger in every frame, then falls back |
+| reduced motion: long, short, back | the slide tracks the finger; turns, falls back, turns back |
+| page 1 of S7, drag right (leaves the section) | discrete turn into S6, then back into S7, then an ordinary turn |
+| mouse drag on paper, desktop context | the curl, as before the refactor |
+
+No page errors in any run. Web suite 756, `tsc -b` clean.
+
+**Harness hazards (for the next person).**
+- A touch 10px inside the card's right edge lands on the **pane-resize handle**, which resized the
+  pane and **saved** `readerPaneWidth` (1800 → 480). It was restored from the 2026-12-08 backup's
+  value through `PUT /api/settings`.
+- Page turns save the **reading position**. The scripts now snapshot settings and position and put
+  them back. One run had to be restored by hand to the same location and percent.
+- SwiftShader was not why the touch got the slide: that was the stale closure above.
+
+**Not verifiable here.** The feel on glass, and the selection handle never turning (C5 is
+unit-tested: a live selection disarms the touch). A pinch during a live drag cancels it
+(unit-tested), but has not been driven.
+
+### Cross-page selection on touch (found 2026-12-09, not in M50.5)
+
+On the Mac, dragging a selection past the last word (or before the first) dwells, shows the
+loading ring and turns the page, so a highlight can span pages (M19.6). It is driven by the
+forwarded **mousemove** (`handleContentMouseMove`). A finger dragging iOS's selection handle
+produces no mousemove, so the dwell never starts. A touch version would watch the selection's
+focus end (on `selectionchange`) reaching the page's last or first word while a touch is down,
+and would run the same dwell ring and turn. That overlaps B3's touch work (both decide what a
+finger near the page edge means), so it belongs after B3, as its own item.
+
+## M50.5 B — the iPad snapshot — 2026-12-09
+
+**Reproduced off-device.** macOS WebKit (Playwright 1.61, DPR 1 and 2) rasterises a
+foreignObject SVG correctly in every variant, and so does simulator Safari (iPad Air 11-inch
+M4, iOS 26.5, DPR 2) for plain markup: 45 cases, all exact. Only the real section misbehaves.
+The probe was the real `pageSnapshot.ts`, bundled with esbuild and injected by a scratch proxy
+in front of :5177, so it was same-origin with the app.
+
+| | `naturalWidth×Height` | bitmap |
+|---|---|---|
+| before (root `width="662" height="799"`) | **520×721** | magnified, cropped right, 78 px empty bands top and bottom |
+| root pinned with inline `!important` | 662×799 | line for line, margin for margin, the live page |
+
+520 = column − padding and 721 = height: epub.js's `svg { max-width; max-height }`
+(`rendition.js:955-975`) applied to our root. Stripping the viewport meta was tried first and
+changed nothing.
+
+**Illustrations.** Zero to One S77 inlines ten JPEGs. A draw at onload gave 244 KB of PNG with
+no pictures. A draw 50 ms later, or after `decode()`, gave 603 KB with all of them.
+
+**The curl, in simulator Safari, production build.** The probe pressed Next page. A burst of
+screenshots caught the curl's last frame: the departing page at the right scale, its title,
+picture and margins intact. `simctl recordVideo` dropped the turn's frames, so use screenshot
+bursts. Capture took 110–200 ms there, well inside the 700 ms deadline.
+
+**Harness hazards.** Each Marginalia tab in simulator Safari holds a streaming connection, so
+around six stale tabs exhaust the per-host connection limit and a new tab hangs on "Loading".
+Move the proxy to a fresh port. The probe's turns save the reading position, so it was put back
+through `PUT /api/resources/:id/position` (S80, 91.13%).
+
+## M50.5 B — theme and scrubber — 2026-12-09
+
+**Theme.** `useTheme` lives in `NavCluster`, which each room mounts afresh, and each mount
+reconciled against `fetchAppearanceSettings()`. That promise is cached for the page's life, so
+it always held the page-load settings. A theme chosen on the Desk reverted when the reader
+mounted, and the reverse on the way back. The book text could also end up in the other theme,
+because the renderer's first `applyTheme` used the open effect's closure from before the flip.
+Fixes: `pushAppearanceSetting` keeps the cached snapshot current (this also covers accent, paper
+tint and desk view), and the mount reads `themeVarsRef`. Driven in Chromium on :5177: ink chosen
+on the Desk survives into the reader, with book background `rgb(28,26,23)` matching the chrome;
+paper chosen in the reader survives back to the Desk. The setting was left at `paper`, as found.
+A regression test fails without the fix.
+
+**Scrubber.** `chapterAtPercent` stopped at the first stop with no percent. Zero to One's
+"Title Page" (spine 1) owns no generated location (the first located spine is 2), so the label
+was "Title Page" for the whole drag. Null stops are now skipped. Driven: 83% · 13. Seeing Green,
+65% · 11., 40% · 7., 15% · 3., then 0% · Copyright. The drag was cancelled with Esc.
+
+## M50.5 B3b — a touch selection carries over the page — 2026-12-09
+
+**Driven in the real reader**, Chromium, 834×1194, mobile, touch, production build. A CDP touch
+tap set the input to touch, and a selection was then set whose focus is the page's last caret
+(what dragging iOS's handle there leaves):
+
+| step | result |
+|---|---|
+| selection ending "…Jim Morrison, and Kurt" (the page's last word) | ring at (659, 1040), 44 px, chevron, beside the word; pill below |
+| tap the ring | Page 1 → 2 of 4, ring gone |
+| selection after the turn | now ends "…and Kurt Cobain," (the new page's first word) |
+| a selection mid-page | no ring |
+
+No page errors. Web suite 766 (+3 toc, +6 pageTextEdge, +1 useTheme, +1 pageSnapshot) and
+`tsc -b` clean. **Not verifiable here:** whether iOS sends touch events during a handle drag.
+If it does, the 2 s dwell also runs while the finger holds.
+
+## M50.5 Verify — the device checks — 2026-12-09
+
+**The operator, on the iPad, iPad Safari.** These three checks were still open, and all three passed:
+- A curl and a book opening look like the Mac's (B5b). No hole or missing strip at any edge, so
+  **A4 closes with no hole in Safari** and B5 is not needed. The 4.62% was measured inside
+  `WKWebView`, so M54 re-runs that check in the app.
+- The ring feels right, and holding a finger on a selection handle at the page's edge runs the
+  2 s hold (B3b). So iOS does send touches during a handle drag.
+- A theme chosen in one room survives into the next, and the scrubber labels follow the drag (B6).
+
+**On the Mac:** web suite 766 passing, `tsc -b` clean.
+
+**The milestone's acceptance, item by item, with where each answer is recorded:**
+- Long-press gives the pill beside iOS's menu, on first and last lines: B1 device, B2 calibration.
+- Tap dismisses and never turns: B1 device, B3 driven.
+- Curl follows the finger, turns one page, falls back short: B3 driven, feel passed on the device.
+- A1 recorded (16.6 ms), B4 out of scope.
+- Confirmed by the operator afterwards, same day: highlight from the pill paints, a selection
+  handle drag never turns, a pinch resizes text, and a vertical drag leaves the book.
+
+**M50.5 passes.** One refinement is deferred to v2 iPad work: the vertical-drag exit works, but
+the book should close faster and drop onto the Desk, like leaving an app.
+
+## M51 — `core/` extracted — 2026-12-08
+
+Commit `f6f5408`, worked in a separate git worktree so M50.5's server was not disturbed. The
+seam rulings are in decisions.md "2026-12-08 (M51)".
+
+**Measured (REFACTORING.md), non-test files.**
+
+| | before | after |
+|---|---|---|
+| `server/src` | 20,254 lines, one package | 7,161 lines (45 files) |
+| `core/src` | — | 13,506 lines (69 files) |
+| `node:` imports in the portable code | in 29 server files overall | 0 in `core/` |
+| files importing `better-sqlite3` | 42 | 0 in `core/` (they take `Db`) |
+
+Seam interfaces are 267 lines and the Node host 164.
+
+**Behaviour.** Suites: core 467, server 185, web 729, shared 29, electron 22, all passing.
+core + server = the previous 623 plus 29 new `posixPath` cases. Tests that changed: vault
+writes and concept listing are now awaited, `extractCoverImage` takes bytes rather than a path,
+and the `hashPdfFile` test moved to `server/`.
+
+Before/after comparisons on a copy of the real library (keys blanked):
+- Extraction of 8 EPUBs and 2 PDFs (text, covers, every reflow-EPUB entry including a raster),
+  digest markdown, a stub-model vault publish and 11 dictionary lookups: identical.
+- 207 HTTP responses: three differ, all expected. A corrupt EPUB's error is now "Invalid or
+  unsupported zip format" (it quoted `ADM-ZIP`), and the generated reflow EPUB's zip container
+  bytes differ (two responses). Entry contents are identical and regeneration is byte-stable.
+- `fflate` does not verify CRCs and `adm-zip` did. A zip that is damaged but still parses could
+  now import with bad content instead of failing.
+- Extraction time unchanged (99 ms against 104 ms for six books).
+
+**The Electron app.** `package:mac:arm64` builds. The first package crashed at start
+(`Cannot find package 'entities'`): `@vercel/nft` cannot follow a `./*.js` export pattern, so
+nothing in `core/` was traced. The export is `./*`. Unit tests and an unpackaged run both miss
+this, so **run a packaged build from outside the repo** after touching package boundaries.
+The packaged app booted and showed the library. The rest of the end-to-end run (import EPUB and
+PDF, read, highlight, ask against a stub model, define, publish) used the packaged server under
+Electron's runtime, driven from a hidden window.
+
+**For M52.** `routes/` still calls `fs` directly (delete, cover, `sendFile`, uploads,
+`hashPdfFile.ts`). Handlers that move into `core/` need those behind `Files`.
+
+**For M53.**
+- `Files` really is asynchronous there. Two sequences are safe on desktop only because the Node
+  methods never yield to another request: `importEpub`'s exists-check → write → insert (a
+  concurrent import of the same file could hit the constraint, and the loser's cleanup removes
+  the winner's file), and `appendMention`'s read → write of a concept note.
+- `Platform.capabilities()` exists and nothing reads it yet. `isProfileConfigured` still returns
+  true for the CLI providers.
+- Run core's suite a second time with a WASM `createDb` behind `core/testing/db.ts`.
+- pdf.js in a Worker, from `core/`, is untried.
+
+**Found and not fixed** (a refactor must not change behaviour). All predate M51.
+1. **A never-read EPUB opens to a blank page.** `d8052d3` (M40 §A) replaced
+   `rendition.display(target ?? position ?? undefined)` with a `goTo` that only runs when there
+   is a target (`ReaderView.tsx`, `if (displayLocator)`). Seen under automation on the code
+   before and after M51. Not confirmed by hand. It is in `web/src/reader/`.
+2. **The packaged desktop app drops PDF figures and equations.** pdf.js cannot resolve
+   `@napi-rs/canvas` from its staged location (`Path2D is not defined`, then text-only). The
+   13 September package does the same. Books imported that way keep the loss (immutable).
+3. `package:mac:arm64` also builds an x64 DMG from the arm64-pruned stage tree.
+4. The in-repo `data/` database holds `file_path`s under the old "04 - Projects" folder name.

@@ -477,7 +477,20 @@ and wrong:
 not load from inside an SVG image, and a fallback font re-breaks every line, which makes
 the snapshot disagree with the page at the exact moment the fold starts.
 
-### ⚠️ A fifth failure, open as of 2026-08-27: wrong on iPad
+### A fifth failure, solved 2026-12-09: the book's CSS sizes the root `<svg>` on iOS
+
+**Read this first; the history below it is kept for its reasoning.** epub.js's paginated
+stylesheet has `svg { max-width: <column − padding>px !important; max-height: … !important }`.
+It reaches the snapshot's own root `<svg>`, because CSS in an SVG document is document-wide
+(failure 2's rule, again). iOS WebKit lets it set the image's intrinsic size (662×799 became
+520×721) and macOS does not. preserveAspectRatio then letterboxed the content (the gaps), and
+`drawImage` stretched it back over the canvas (the magnification and the crop). Fix:
+`buildSnapshotSvg` pins the root with an inline `!important` size, which outranks any
+stylesheet. A sixth iOS-only trap found with it: `onload` fires before nested `data:` images
+decode, so `loadSvg` awaits `decode()` and settles 50 ms when there are pictures. Debug iOS
+rendering in simulator Safari, not in macOS WebKit (decisions.md 2026-12-09, M50.5 B).
+
+#### The history: open from 2026-08-27
 
 Reported live on an iPad (Safari over Tailscale): curl, slide and book-opening all render the
 departing page **at roughly 2x, cropped to a band, with gaps above and below** — black gaps

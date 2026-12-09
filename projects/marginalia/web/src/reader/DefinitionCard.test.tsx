@@ -33,6 +33,8 @@ describe("AskPill's Define button", () => {
       <AskPill
         left={0}
         top={0}
+        bottom={0}
+        placement="above"
         onPickKind={vi.fn()}
         onAsk={vi.fn()}
         onDefine={onDefine}

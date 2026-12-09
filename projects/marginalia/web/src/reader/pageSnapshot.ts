@@ -303,6 +303,32 @@ function serializeOverlays(frame: HTMLElement): string {
 }
 
 /**
+ * The root `<svg>`'s size, pinned against the book's own stylesheet.
+ *
+ * **The fifth silent failure (PAGE_CURL.md §5), and the "2x on iPad" bug.**
+ * The section CSS is dumped into this same SVG document, and CSS in an SVG
+ * document is document-wide (the same rule as failure 2). epub.js's own
+ * paginated stylesheet (`rendition.js`) carries
+ * `svg { max-width: <column − padding>px !important; max-height: <height>px !important }`,
+ * which is meant for an SVG illustration inside the book and also matches
+ * *this* root. iOS WebKit lets that rule set the image's intrinsic size;
+ * macOS does not. Measured in simulator Safari (2026-12-09): a 662×799 root
+ * reported `naturalWidth/Height` 520×721. preserveAspectRatio then letterboxed
+ * the content inside that smaller box (the gaps above and below, black where the
+ * opening paints outside the bitmap), and `drawImage` stretched 520×721 back over
+ * a 993×1199 canvas, so the page came out magnified, cropped and out of
+ * proportion. An inline `!important` declaration outranks any stylesheet's
+ * `!important`, so this wins whatever a book ships.
+ */
+function pinnedRootSize(width: number, height: number): string {
+  return (
+    `width:${width}px !important;height:${height}px !important;` +
+    `max-width:none !important;max-height:none !important;` +
+    `min-width:0 !important;min-height:0 !important`
+  );
+}
+
+/**
  * The complete SVG document, sized to the visible window, with the content
  * translated so the right page of a paginated section lands in it.
  *
@@ -317,7 +343,7 @@ export function buildSnapshotSvg(
   const { width, height, scrollX, scrollY, contentWidth, contentHeight } = viewport;
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" ` +
-    `viewBox="0 0 ${width} ${height}">` +
+    `viewBox="0 0 ${width} ${height}" style="${pinnedRootSize(width, height)}">` +
     `<foreignObject x="0" y="0" width="${width}" height="${height}">` +
     `<div xmlns="http://www.w3.org/1999/xhtml" style="width:${width}px;height:${height}px;` +
     `overflow:hidden;background:${background}">` +
@@ -377,8 +403,20 @@ async function loadSvg(svg: string): Promise<HTMLImageElement> {
     image.onerror = () => reject(new Error("snapshot SVG failed to render"));
     image.src = `data:image/svg+xml;base64,${toBase64(svg)}`;
   });
+  // iOS WebKit fires `onload` before the SVG's own nested `<img>`s (inlined as
+  // `data:` above) have decoded, and a `drawImage` then paints the page with
+  // every illustration missing. Measured in simulator Safari (2026-12-09,
+  // Zero to One, ten inlined JPEGs): drawn at onload, 244 KB of PNG and no
+  // pictures; drawn 50 ms later, 603 KB and all of them. macOS paints them at
+  // onload. `decode()` is best-effort, and the short wait is only paid by a page
+  // that has pictures on it.
+  await image.decode().catch(() => undefined);
+  if (svg.includes("<img")) await new Promise((resolve) => setTimeout(resolve, NESTED_IMAGE_SETTLE_MS));
   return image;
 }
+
+/** See `loadSvg`. Well inside `CAPTURE_TIMEOUT_MS`: a capture measures 110–200 ms on the iPad simulator. */
+const NESTED_IMAGE_SETTLE_MS = 50;
 
 /**
  * Paints the SVG layers into one canvas, in order, and hands back a PNG.

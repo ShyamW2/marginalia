@@ -68,4 +68,23 @@ describe("useTheme", () => {
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     expect(result.current.choice).toBe("paper");
   });
+
+  it("M50.5: a theme chosen in one room survives the next room's mount", async () => {
+    // The page loaded with ink on the server. The operator switches to paper on
+    // the Desk, then opens a book: the reader mounts its own NavCluster, and
+    // with it a fresh useTheme that reconciles against the settings cache.
+    window.localStorage.setItem(STORAGE_KEY, "ink");
+    mockSettingsResponse("ink");
+    const desk = renderHook(() => useTheme());
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    act(() => desk.result.current.setChoice("paper"));
+    desk.unmount();
+
+    const reader = renderHook(() => useTheme());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(reader.result.current.choice).toBe("paper");
+    expect(document.documentElement.getAttribute("data-theme")).toBe("paper");
+  });
 });

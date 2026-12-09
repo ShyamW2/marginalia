@@ -111,7 +111,12 @@ export function currentChapter(stops: TocEntry[], spineIndex: number | null): To
 export function chapterAtPercent(stops: TocEntry[], percent: number): TocEntry | null {
   let current: TocEntry | null = null;
   for (const stop of stops) {
-    if (stop.percent !== null && stop.percent <= percent) current = stop;
+    // A stop with no percent (a cover or image-only title page owns no
+    // generated location) is skipped, not treated as "past the target": it
+    // used to end the loop on the first stop, so the scrub preview stayed on
+    // the book's first entry for the whole drag (M50.5 B, 2026-12-09).
+    if (stop.percent === null) continue;
+    if (stop.percent <= percent) current = stop;
     else break;
   }
   return current ?? stops[0] ?? null;

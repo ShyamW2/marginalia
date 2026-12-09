@@ -82,6 +82,18 @@ describe("buildSnapshotSvg", () => {
     expect(svg).toContain("background:rgb(250, 247, 240)");
   });
 
+  it("pins the root's size against the book's svg rules", () => {
+    // epub.js ships `svg { max-width: …px !important }`, which reaches this
+    // root because CSS in an SVG document is document-wide. iOS lets it shrink
+    // the image's intrinsic size (520×721 for a 662×799 root): the iPad "2x" bug.
+    const svg = buildSnapshotSvg(viewport, "#fff", "");
+    const root = svg.slice(0, svg.indexOf(">"));
+    expect(root).toContain("width:1102px !important");
+    expect(root).toContain("height:598px !important");
+    expect(root).toContain("max-width:none !important");
+    expect(root).toContain("max-height:none !important");
+  });
+
   it("clips the window and keeps the content positioned for the overlays", () => {
     const svg = buildSnapshotSvg(viewport, "#fff", "");
     expect(svg).toContain("overflow:hidden");

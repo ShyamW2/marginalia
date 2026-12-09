@@ -92,7 +92,14 @@ import { fetchSectionManifest, updateAudioState } from "../audio/audioApi.js";
 import { resolveSegmentIndexForOffset } from "../audio/segmentLookup.js";
 import { CastingModal } from "../audio/CastingModal.js";
 import { captureOverlayOrigin, type OverlayOrigin } from "../controls/overlayOrigin.js";
-import { cursorPastPageText, pointIsOverInk } from "./pageTextEdge.js";
+import {
+  caretRangeAt,
+  caretRect,
+  cursorPastPageText,
+  pointIsOverInk,
+  selectionFocusPageEdge,
+  wordBoundaryFrom,
+} from "./pageTextEdge.js";
 import { capturePageSnapshot, snapshotInset } from "./pageSnapshot.js";
 import { requestPutDown, reportPutDownSnapshotImage } from "../scene3d/putDown.js";
 import { emitDeskViewMode, loadDeskViewMode, type DeskViewMode } from "../desk/deskViewBus.js";
@@ -123,15 +130,21 @@ import {
   type BookPageMap,
 } from "./bookPages.js";
 import {
-  DECLARE_SWIPE_PX,
-  declaredTurnDirection,
-  isDepartureSwipe,
+  TOUCH_EDGE_PX,
   NATIVE_PDF_MARGIN_PX,
-  pinchFontScale,
   READER_MARGIN_PX,
   turnZoneForVisibleX,
 } from "./readerGeometry.js";
 import { HINGE_ARC_RADIUS_MODE, HINGE_UNROLL, usePageTurnAnimation } from "./usePageTurnAnimation.js";
+import {
+  freshTouchGestureState,
+  handleTouchCancel,
+  handleTouchEnd,
+  handleTouchMove,
+  handleTouchStart,
+  type TouchGestureCallbacks,
+  type TouchGestureState,
+} from "./touchGesture.js";
 import { useFullscreenChrome } from "./useFullscreenChrome.js";
 import { useReaderPaneWidth } from "./useReaderPaneWidth.js";
 import { useReaderStripLayout } from "./useReaderStripLayout.js";
@@ -141,8 +154,12 @@ import { TEXT_SIZE_MAX, TEXT_SIZE_MIN } from "../settings/tabs/ReadingTab.js";
 import { ChapterEndPrompt } from "./ChapterEndPrompt.js";
 import { createChapterAnchor, fetchBrief, fetchThematicStatus } from "../digest/digestApi.js";
 import styles from "./ReaderView.module.css";
+import { pillPlacement, type PillPlacement, type SelectionInput } from "./askPillPlacement.js";
 
 const DEFAULT_THREAD_PANEL_TOP = 20;
+/** M50.5 B2: how long after a touchstart a mousedown is presumed to be iOS's
+ * synthetic one rather than a real mouse or trackpad. */
+const SYNTHETIC_MOUSE_WINDOW_MS = 1000;
 
 /** M19: provider config moved out of Settings into profiles/roles — whether
  * the reader can Ask now means "does the query role have a configured
@@ -185,254 +202,6 @@ const PROGRESS_DRAG_PX_PER_PERCENT = 6;
 
 // epub.js-specific rendering (mount/theme/marks/navigation) lives entirely in
 // `EpubRenderer` (M40 §A, PDF.md §7) — see ./renderer/epub/EpubRenderer.ts.
-
-/**
- * M31 C: one touch state machine, wired up at two independent attachment
- * points — a plain `React.TouchEvent` listener on `.stage` for the parent
- * document's own paper (the outer margins, the spine gutter: genuinely
- * outside the sandboxed epub.js iframe), and a raw, non-passive
- * `addEventListener` straight on each rendered section's `contents.document`
- * for the ink inside it (C2: epub.js's own forwarded touch events are
- * `{ passive: true }`, so `preventDefault()` on them is always a no-op).
- *
- * ⚠️ The two are independent, not one continuous stream. A touch's
- * `touchmove`/`touchend` are dispatched to wherever its `touchstart` first
- * landed (the platform's own "implicit touch capture"), and `TouchEvent
- * .touches` only ever lists touches whose target lives in *that* document —
- * exactly the "events inside the sandboxed iframe never bubble out" fact
- * `handleStagePointerMove`/`handleContentMouseMove` already live with for
- * the mouse. A swipe or pinch that starts and stays within one region (ink
- * only, or paper only) works correctly; one that straddles the ink/paper
- * boundary — a finger planted in the outer margin, the other on the text —
- * is a known gap, recorded in NOTES.md rather than silently unhandled.
- *
- * Per DESIGN.md's touch table, the ink/paper test itself is *not* needed
- * here — "does a selection exist?" is the whole discriminator, because the
- * platform only ever selects over ink via its own hold-then-drag. That is
- * what lets one state machine serve both attachment points identically.
- */
-interface TouchGestureState {
-  /** The single finger being watched for a horizontal turn or a vertical
-   * departure — its own `Touch.identifier`, or null between gestures. */
-  singleId: number | null;
-  startX: number;
-  startY: number;
-  /** A turn or a departure already fired for this touch — ignore the rest
-   * of its travel rather than re-firing (C1 is a discrete commit, not a
-   * finger-tracked peel; DESIGN.md, "Commit through turnPageRef"). */
-  committed: boolean;
-  /** C5: a selection appeared, or a second finger arrived — stops tracking
-   * `singleId` as a turn/departure candidate for the rest of this touch. */
-  disarmed: boolean;
-  /** The two fingers of a live pinch (C6), by identifier — null when not
-   * pinching. Set the instant a second finger arrives, which also disarms
-   * whatever `singleId` was doing (C5: "a second finger cancels an
-   * uncommitted swipe"). */
-  pinchIds: [number, number] | null;
-  pinchStartDist: number;
-  pinchStartScale: number;
-  /** The last scale `handleTouchMove` computed — what a lifted finger
-   * commits, since the touchend that ends a pinch carries no distance of
-   * its own to recompute one from. */
-  pinchLastScale: number;
-}
-
-function freshTouchGestureState(): TouchGestureState {
-  return {
-    singleId: null,
-    startX: 0,
-    startY: 0,
-    committed: false,
-    disarmed: false,
-    pinchIds: null,
-    pinchStartDist: 0,
-    pinchStartScale: 1,
-    pinchLastScale: 1,
-  };
-}
-
-interface TouchGestureCallbacks {
-  hasLiveSelection: () => boolean;
-  /** M40 §C4: false under `capabilities.advance !== "page"` — a scrolling
-   * surface's own vertical swipe *is* the reader's native scroll gesture,
-   * not a turn or departure candidate, and a large fast one would otherwise
-   * false-trigger `onCommitDeparture` (closing the reader) or eat the touch
-   * with a suppressed `preventDefault()` that goes nowhere.
-   * `handleTouchStart` never arms `state.singleId` when this is false, so
-   * `handleTouchMove` returns `false` for the whole gesture and native
-   * scrolling proceeds untouched. Two-finger pinch (font scale) is
-   * unaffected — that capability doesn't depend on advance mode. */
-  allowTurnGestures: () => boolean;
-  /** C9's "disarmed while... being edited" — the AskPill/ThreadPanel/
-   * DefinitionCard/Settings text fields all live in the parent document. */
-  isEditingSomewhere: () => boolean;
-  /** C9's "disarmed while... mid-turn". */
-  isMidTurn: () => boolean;
-  /** The card's own height, in viewport px — `pageClipRef`'s box, "the whole
-   * sheet" (readerGeometry.ts's own framing), for `isDepartureSwipe`'s
-   * page-fraction test. */
-  getPageHeight: () => number;
-  /** Viewport px for a touch's own `clientX`/`clientY` — identity for the
-   * parent-document attachment, `+ iframeRect.left/top` for the one inside
-   * the sandboxed iframe (the exact conversion `handleContentMouseMove`
-   * already does for the mouse). */
-  toViewport: (clientX: number, clientY: number) => { x: number; y: number };
-  /** The scale a pinch begins from — font scale for EPUB, the native PDF
-   * pane's own current zoom (M42 §D1) under `capabilities.zoom`. Whatever
-   * this returns must be in the same units `scaleMin`/`scaleMax` bound. */
-  fontScale: () => number;
-  /** M42 §D1: bounds for the pinch's own clamp (`pinchFontScale`) — text-size
-   * bounds for EPUB, `MIN_ZOOM_SCALE`/`MAX_ZOOM_SCALE` for the native PDF
-   * pane. Callbacks rather than constants so `handleTouchMove` stays
-   * format-neutral; only the caller knows which pane is live. */
-  scaleMin: () => number;
-  scaleMax: () => number;
-  onCommitTurn: (direction: "prev" | "next") => void;
-  onCommitDeparture: () => void;
-  /** C7: "in immersive mode, a tap anywhere reveals the pebble" — fired for
-   * a touch that ends without ever declaring a turn, a departure or a
-   * pinch, i.e. a plain tap. Additive (DESIGN.md): whatever else a tap does
-   * at that spot — dismiss a pending pill, open a mark's thread, both via
-   * the native `click` epub.js still synthesizes — still happens too. */
-  onTap: () => void;
-  onPinchPreview: (scale: number, viewportX: number, viewportY: number) => void;
-  onPinchCommit: (scale: number) => void;
-  onPinchEnd: () => void;
-}
-
-/** Distance between two touches' viewport points — the pinch's own ruler. */
-function touchPairDistance(ax: number, ay: number, bx: number, by: number): number {
-  return Math.hypot(ax - bx, ay - by);
-}
-
-function handleTouchStart(
-  state: TouchGestureState,
-  touches: TouchList,
-  callbacks: TouchGestureCallbacks,
-): void {
-  if (touches.length >= 2) {
-    state.singleId = null;
-    state.disarmed = true;
-    const a = touches[0];
-    const b = touches[1];
-    state.pinchIds = [a.identifier, b.identifier];
-    const va = callbacks.toViewport(a.clientX, a.clientY);
-    const vb = callbacks.toViewport(b.clientX, b.clientY);
-    state.pinchStartDist = touchPairDistance(va.x, va.y, vb.x, vb.y);
-    state.pinchStartScale = callbacks.fontScale();
-    state.pinchLastScale = state.pinchStartScale;
-    return;
-  }
-  if (callbacks.hasLiveSelection() || callbacks.isEditingSomewhere() || !callbacks.allowTurnGestures()) return;
-  const t = touches[0];
-  if (!t) return;
-  state.singleId = t.identifier;
-  state.startX = t.clientX;
-  state.startY = t.clientY;
-  state.committed = false;
-  state.disarmed = false;
-}
-
-function findTouch(touches: TouchList, id: number): Touch | null {
-  for (let i = 0; i < touches.length; i += 1) {
-    if (touches[i].identifier === id) return touches[i];
-  }
-  return null;
-}
-
-/** Returns whether the caller should `preventDefault()` the move — true for
- * exactly the cases C2 wants native panning suppressed on: a live pinch, or
- * an un-disarmed single-finger candidate. Never true once a selection exists
- * or a second finger has disarmed the touch — the platform needs the event
- * untouched to keep extending a native selection. */
-function handleTouchMove(
-  state: TouchGestureState,
-  touches: TouchList,
-  callbacks: TouchGestureCallbacks,
-): boolean {
-  if (state.pinchIds) {
-    const a = findTouch(touches, state.pinchIds[0]);
-    const b = findTouch(touches, state.pinchIds[1]);
-    if (!a || !b) return false;
-    const va = callbacks.toViewport(a.clientX, a.clientY);
-    const vb = callbacks.toViewport(b.clientX, b.clientY);
-    const dist = touchPairDistance(va.x, va.y, vb.x, vb.y);
-    const scale = pinchFontScale(
-      state.pinchStartDist,
-      dist,
-      state.pinchStartScale,
-      callbacks.scaleMin(),
-      callbacks.scaleMax(),
-    );
-    state.pinchLastScale = scale;
-    const centreX = (va.x + vb.x) / 2;
-    const centreY = (va.y + vb.y) / 2;
-    callbacks.onPinchPreview(scale, centreX, centreY);
-    return true;
-  }
-  if (state.singleId === null || state.disarmed || state.committed) return false;
-  if (callbacks.hasLiveSelection()) {
-    // C5: "a selection disarms the swipe for the rest of that touch" — the
-    // platform's own long-press just won; stand down and let it extend
-    // natively, untouched by us from here on.
-    state.disarmed = true;
-    return false;
-  }
-  const t = findTouch(touches, state.singleId);
-  if (!t) return false;
-  const dx = t.clientX - state.startX;
-  const dy = t.clientY - state.startY;
-
-  const direction = declaredTurnDirection(dx, dy, DECLARE_SWIPE_PX);
-  if (direction) {
-    state.committed = true;
-    callbacks.onCommitTurn(direction);
-    return true;
-  }
-
-  if (
-    !callbacks.isEditingSomewhere() &&
-    !callbacks.isMidTurn() &&
-    isDepartureSwipe(dx, dy, callbacks.getPageHeight())
-  ) {
-    state.committed = true;
-    callbacks.onCommitDeparture();
-    return true;
-  }
-
-  // Still undeclared — suppress native panning/back-swipe regardless (C2),
-  // since no selection exists yet and this single finger is still a live
-  // swipe/departure candidate.
-  return true;
-}
-
-function handleTouchEnd(state: TouchGestureState, callbacks: TouchGestureCallbacks): void {
-  if (state.pinchIds) {
-    callbacks.onPinchCommit(state.pinchLastScale);
-    callbacks.onPinchEnd();
-    state.pinchIds = null;
-    return;
-  }
-  if (state.singleId !== null && !state.committed && !state.disarmed) {
-    // No turn, no departure, no selection — a plain tap.
-    callbacks.onTap();
-  }
-  state.singleId = null;
-  state.committed = false;
-  state.disarmed = false;
-}
-
-/** A system interruption (an incoming call, the OS taking the gesture for
- * itself) — reset tracking without committing. An already-committed turn or
- * departure already ran synchronously inside `handleTouchMove` and cannot be
- * undone; an in-flight, uncommitted pinch is discarded rather than applied. */
-function handleTouchCancel(
-  state: TouchGestureState,
-  callbacks: Pick<TouchGestureCallbacks, "onPinchEnd">,
-): void {
-  if (state.pinchIds) callbacks.onPinchEnd();
-  Object.assign(state, freshTouchGestureState());
-}
 
 async function fetchPosition(
   resourceId: string,
@@ -571,8 +340,13 @@ interface PendingSelection {
   prefix: string;
   suffix: string;
   spineIndex: number;
+  /** The pill's anchor, in `.stage` px: the selection's horizontal centre,
+   * top edge and bottom edge. `AskPill` keeps itself inside the window. */
   left: number;
   top: number;
+  bottom: number;
+  /** M50.5 B2: which side of the selection the pill takes. */
+  placement: PillPlacement;
 }
 
 interface ReaderViewProps {
@@ -850,6 +624,7 @@ export function ReaderView({
     turnPageSlideGuarded,
     turnPageSlideToSectionGuarded,
     handleGrabPointerDown,
+    startTouchDrag,
   } = usePageTurnAnimation({
     rendererRef,
     containerRef,
@@ -866,6 +641,14 @@ export function ReaderView({
   // they reach the current turnPage through this ref rather than a stale
   // closure. (It used to be named for click-to-turn, retired at M31 A1.)
   const turnPageRef = useRef<(direction: "prev" | "next") => void>(() => {});
+  // M50.5 B3: the same story for a finger's grab. The touch listeners are
+  // attached once (per section, and once on `.stage`), so a `startTouchDrag`
+  // captured there would keep the first render's renderer choice for good:
+  // `pageTransition` is still its initial "slide" before the settings fetch
+  // lands, and a finger got the slide while the mouse got the curl (found
+  // driving it, 2026-12-09).
+  const startTouchDragRef = useRef(startTouchDrag);
+  startTouchDragRef.current = startTouchDrag;
   // M31 C9: "disarmed... mid-turn" (DESIGN.md) needs a synchronous read of
   // `gestureActive` from inside the once-per-resourceId book-loading effect's
   // touch handlers, where the state value itself would be frozen at whatever
@@ -1631,6 +1414,30 @@ export function ReaderView({
    * finger simply never meets this element, ever. iOS synthesises a
    * mousemove after a tap, so this is tracked rather than assumed. */
   const pointerTypeRef = useRef<string>("mouse");
+  /** M50.5 B2: whether the input that is making selections is a finger or a
+   * mouse, for the pill's placement (iOS draws its edit menu only for a
+   * finger). Fed by `noteSelectionInput` from the parent document and from
+   * every section document. */
+  const selectionInputRef = useRef<SelectionInput>("mouse");
+  const lastTouchStartRef = useRef(-Infinity);
+  /** iOS follows a tap with synthetic mouse events. Only a mousedown well
+   * clear of the last touch means a real mouse or trackpad. */
+  const noteSelectionInput = useCallback((event: Event) => {
+    if (event.type === "touchstart") {
+      lastTouchStartRef.current = performance.now(); // not event.timeStamp: a section has its own time origin
+      selectionInputRef.current = "touch";
+    } else if (performance.now() - lastTouchStartRef.current > SYNTHETIC_MOUSE_WINDOW_MS) {
+      selectionInputRef.current = "mouse";
+    }
+  }, []);
+  useEffect(() => {
+    window.addEventListener("touchstart", noteSelectionInput, { capture: true, passive: true });
+    window.addEventListener("mousedown", noteSelectionInput, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener("touchstart", noteSelectionInput, { capture: true });
+      window.removeEventListener("mousedown", noteSelectionInput, { capture: true });
+    };
+  }, [noteSelectionInput]);
 
   function setGrabSurfaceArmed(armed: boolean) {
     if (grabArmedRef.current === armed) return;
@@ -1862,6 +1669,18 @@ export function ReaderView({
   // machine from the iframe-content one below, not one continuous stream.
   const stageTouchRef = useRef<TouchGestureState>(freshTouchGestureState());
 
+  /** M50.5 B3: within `TOUCH_EDGE_PX` of the page card's left or right edge,
+   * inside it or in the margin just outside it. That band is paper on every
+   * page, so a finger there can only mean the page. */
+  function isAtOuterPageEdge(viewportX: number, viewportY: number): boolean {
+    const card = pageClipRef.current?.getBoundingClientRect();
+    if (!card || viewportY < card.top || viewportY > card.bottom) return false;
+    return (
+      Math.abs(viewportX - card.left) <= TOUCH_EDGE_PX ||
+      Math.abs(viewportX - card.right) <= TOUCH_EDGE_PX
+    );
+  }
+
   function stageTouchCallbacks(): TouchGestureCallbacks {
     return {
       hasLiveSelection,
@@ -1873,6 +1692,11 @@ export function ReaderView({
       fontScale: pinchStartScaleForCurrentPane,
       scaleMin: pinchScaleMin,
       scaleMax: pinchScaleMax,
+      beginDrag: (direction, down, declared) =>
+        startTouchDragRef.current(direction, down, declared, () => Boolean(stageRef.current?.isConnected)),
+      isOuterEdge: isAtOuterPageEdge,
+      // `.stage` is the parent document: it outlives any iframe swap.
+      canTrackTurn: () => true,
       onCommitTurn: (direction) => turnPageRef.current(direction),
       onCommitDeparture: () => {
         if (hasLiveSelection() || isEditingSomewhere() || gestureActiveRef.current) return;
@@ -1948,8 +1772,18 @@ export function ReaderView({
   const dwellTimerRef = useRef<number | undefined>(undefined);
   const dwellKeyRef = useRef(0);
   const [dwellRing, setDwellRing] = useState<
-    { dwellKey: number; x: number; y: number; refused: boolean } | null
+    {
+      dwellKey: number;
+      x: number;
+      y: number;
+      refused: boolean;
+      /** M50.5 B3b: set for the touch form, which is a button. */
+      touch?: { zone: "prev" | "next"; timed: boolean };
+    } | null
   >(null);
+
+  const dwellRingRef = useRef(dwellRing);
+  dwellRingRef.current = dwellRing;
 
   function cancelDwell() {
     window.clearTimeout(dwellTimerRef.current);
@@ -2387,11 +2221,14 @@ export function ReaderView({
     dwellKeyRef.current += 1;
     setDwellRing({ dwellKey: dwellKeyRef.current, x, y, refused: false });
     dwellTimerRef.current = window.setTimeout(() => {
-      completeDwell(zone);
+      completeDwell(
+        zone,
+        selectionInputRef.current === "touch" ? () => extendTouchSelectionOntoPage(zone) : undefined,
+      );
     }, DWELL_DURATION_MS);
   }
 
-  function completeDwell(zone: "prev" | "next") {
+  function completeDwell(zone: "prev" | "next", afterTurn?: () => void) {
     dwellTimerRef.current = undefined;
     const displayed = displayedPageRef.current;
     if (!displayed) {
@@ -2427,7 +2264,120 @@ export function ReaderView({
       // a stale zone and skip it); no self-rescheduling timer needed.
       dwellZoneRef.current = null;
       setDwellRing(null);
+      afterTurn?.();
     });
+  }
+
+  // M50.5 B3b: the finger's half of M19.6. A handle drag sends no mousemove,
+  // so `handleContentMouseMove` above never arms. Instead, every settled
+  // selection change in a section asks whether the selection's moving end has
+  // reached the page's last (or first) word, and if so offers the turn as a
+  // tappable ring there. ⚠️ No timer unless a touch is known to be down: iOS's
+  // handles are native, and if they send the page no touch events then a
+  // finger held at the edge and a finger lifted look the same. A selection
+  // that just ends on the page's last word must not turn the page by itself.
+  function updateTouchSelectionEdge(doc: Document, touchDown: boolean) {
+    if (selectionInputRef.current !== "touch") return;
+    const ring = dwellRingRef.current;
+    const clearTouchRing = () => {
+      if (ring?.touch) cancelDwell();
+    };
+    if (focusModeRef.current || capabilitiesRef.current.advance !== "page" || gestureActiveRef.current) {
+      clearTouchRing();
+      return;
+    }
+    const selection = doc.defaultView?.getSelection();
+    const iframeEl = doc.defaultView?.frameElement as HTMLElement | null | undefined;
+    const container = containerRef.current;
+    if (!selection || selection.rangeCount === 0 || !iframeEl || !container) {
+      clearTouchRing();
+      return;
+    }
+    const iframeRect = iframeEl.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    const page = {
+      left: containerRect.left - iframeRect.left,
+      right: containerRect.right - iframeRect.left,
+      top: Math.max(0, containerRect.top - iframeRect.top),
+      bottom: Math.min(iframeRect.height, containerRect.bottom - iframeRect.top),
+    };
+    const zone = selectionFocusPageEdge(
+      doc,
+      selection,
+      caretRangeAt(doc, page.right - 2, page.bottom - 2),
+      caretRangeAt(doc, page.left + 2, page.top + 2),
+    );
+    if (!zone || !selection.focusNode) {
+      clearTouchRing();
+      return;
+    }
+    // The ring sits just beyond the selection's moving end, toward the turn.
+    const focusRect = caretRect(doc, selection.focusNode, selection.focusOffset);
+    if (!focusRect) {
+      clearTouchRing();
+      return;
+    }
+    const x = iframeRect.left + (zone === "next" ? focusRect.right + 26 : focusRect.left - 26);
+    const y = iframeRect.top + (focusRect.top + focusRect.bottom) / 2;
+    const clampedX = Math.min(Math.max(x, containerRect.left + 22), containerRect.right - 22);
+    if (dwellZoneRef.current === zone && ring?.touch && !ring.refused) {
+      if (touchDown && !ring.touch.timed) {
+        window.clearTimeout(dwellTimerRef.current);
+        startDwell(zone, clampedX, y);
+        setDwellRing((prev) => (prev ? { ...prev, touch: { zone, timed: true } } : prev));
+      } else {
+        setDwellRing((prev) => (prev ? { ...prev, x: clampedX, y } : prev));
+      }
+      return;
+    }
+    window.clearTimeout(dwellTimerRef.current);
+    dwellTimerRef.current = undefined;
+    if (touchDown) {
+      startDwell(zone, clampedX, y);
+      setDwellRing((prev) => (prev ? { ...prev, touch: { zone, timed: true } } : prev));
+    } else {
+      dwellZoneRef.current = zone;
+      dwellKeyRef.current += 1;
+      setDwellRing({ dwellKey: dwellKeyRef.current, x: clampedX, y, refused: false, touch: { zone, timed: false } });
+    }
+  }
+
+  // Section listeners are attached once per document; this keeps them calling
+  // the current render's closure.
+  const updateTouchSelectionEdgeRef = useRef(updateTouchSelectionEdge);
+  updateTouchSelectionEdgeRef.current = updateTouchSelectionEdge;
+
+  // A turn by any other means (a chevron, a key) leaves a touch ring pointing
+  // at a page that has gone. The ring's own turn clears it in completeDwell.
+  useEffect(() => {
+    if (dwellRingRef.current?.touch && !dwellRingRef.current.refused) cancelDwell();
+  }, [displayedPage?.page, currentSpineIndex]);
+
+  /** M50.5 B3b: after a touch selection carries over, put its moving end on
+   * the page now showing, so a handle is there to keep dragging. */
+  function extendTouchSelectionOntoPage(zone: "prev" | "next") {
+    const frame = containerRef.current?.querySelector("iframe");
+    const doc = frame?.contentDocument;
+    const selection = doc?.defaultView?.getSelection();
+    const container = containerRef.current;
+    if (!doc || !frame || !selection || selection.rangeCount === 0 || !container) return;
+    const iframeRect = frame.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    const caret =
+      zone === "next"
+        ? caretRangeAt(doc, containerRect.left - iframeRect.left + 2, Math.max(0, containerRect.top - iframeRect.top) + 2)
+        : caretRangeAt(
+            doc,
+            containerRect.right - iframeRect.left - 2,
+            Math.min(iframeRect.height, containerRect.bottom - iframeRect.top) - 2,
+          );
+    if (!caret) return;
+    const target = wordBoundaryFrom(caret, zone);
+    try {
+      selection.extend(target.node, target.offset);
+    } catch {
+      // A node the selection will not extend into leaves it as it was.
+    }
   }
 
   function handleContentMouseDown() {
@@ -2500,8 +2450,31 @@ export function ReaderView({
   // (epub.js destroys the old one), so there is nothing to detach and no
   // stale state to carry over — the old listeners and their
   // `TouchGestureState` simply go with it.
-  function attachTouchHandlers(doc: Document) {
+  function attachTouchHandlers(doc: Document, turnLeavesSection: (direction: "prev" | "next") => boolean) {
     const state = freshTouchGestureState();
+    // M50.5 B2: a section's events never reach the parent window's listeners.
+    doc.addEventListener("touchstart", noteSelectionInput, { capture: true, passive: true });
+    doc.addEventListener("mousedown", noteSelectionInput, { capture: true, passive: true });
+
+    // M50.5 B3b: watch the touch selection's moving end. Settled to one check
+    // a frame, since a handle drag fires selectionchange on every step.
+    let touchesDown = 0;
+    let edgeFrame = 0;
+    const scheduleEdgeCheck = () => {
+      if (edgeFrame) return;
+      edgeFrame = window.requestAnimationFrame(() => {
+        edgeFrame = 0;
+        updateTouchSelectionEdgeRef.current(doc, touchesDown > 0);
+      });
+    };
+    doc.addEventListener("selectionchange", scheduleEdgeCheck);
+    const countTouches = (event: TouchEvent) => {
+      touchesDown = event.touches.length;
+      scheduleEdgeCheck();
+    };
+    doc.addEventListener("touchstart", countTouches, { capture: true, passive: true });
+    doc.addEventListener("touchend", countTouches, { capture: true, passive: true });
+    doc.addEventListener("touchcancel", countTouches, { capture: true, passive: true });
 
     function toViewport(clientX: number, clientY: number) {
       const frame = doc.defaultView?.frameElement as HTMLElement | null | undefined;
@@ -2521,6 +2494,16 @@ export function ReaderView({
         fontScale: pinchStartScaleForCurrentPane,
         scaleMin: pinchScaleMin,
         scaleMax: pinchScaleMax,
+        // ⚠️ This touch's moves and release go only to this section's
+        // document. If the turn replaces the iframe (crossing into another
+        // section), they stop, so the watchdog ends the gesture by the
+        // progress it had reached.
+        beginDrag: (direction, down, declared) =>
+          startTouchDragRef.current(direction, down, declared, () =>
+            Boolean((doc.defaultView?.frameElement as Element | null | undefined)?.isConnected),
+          ),
+        isOuterEdge: isAtOuterPageEdge,
+        canTrackTurn: (direction) => !turnLeavesSection(direction),
         onCommitTurn: (direction) => turnPageRef.current(direction),
         onCommitDeparture: () => {
           if (hasLiveSelection() || isEditingSomewhere() || gestureActiveRef.current) return;
@@ -2663,6 +2646,14 @@ export function ReaderView({
           const stageRect = stage.getBoundingClientRect();
           const rawLeft = rect.left + rect.width / 2 - stageRect.left;
           const rawTop = rect.top - stageRect.top;
+          // M50.5 B2: the window edges are AskPill's own job now (it measures
+          // itself), so only the side of the selection is decided here.
+          const placement = pillPlacement(
+            selectionInputRef.current,
+            rect.top,
+            rect.bottom,
+            document.documentElement.clientHeight,
+          );
           setPendingSelection({
             // PdfRenderer's "selected" event has no cfi at all (native
             // mode has none to give) — null, never "", which the server's
@@ -2673,11 +2664,10 @@ export function ReaderView({
             prefix,
             suffix,
             spineIndex: locator.sectionIndex,
-            // Clamp so a selection right at the edge of the visible page
-            // can't push the pill (which renders above the selection)
-            // off-screen.
-            left: Math.min(Math.max(rawLeft, 40), stageRect.width - 40),
-            top: Math.max(rawTop, 40),
+            left: rawLeft,
+            top: rawTop,
+            bottom: rect.bottom - stageRect.top,
+            placement,
           });
         }),
       );
@@ -2757,7 +2747,7 @@ export function ReaderView({
         const epubRenderer = activeRenderer;
         unsubscribers.push(
           epubRenderer.onSectionRendered(({ document: doc, sectionIndex }) => {
-            attachTouchHandlers(doc);
+            attachTouchHandlers(doc, (direction) => epubRenderer.turnLeavesSection(direction));
             doc.addEventListener("click", (event) => handleContentClick(event, doc));
             doc.addEventListener("mousemove", (event) => handleContentMouseMove(event, doc));
             doc.addEventListener("mousedown", handleContentMouseDown);
@@ -2934,7 +2924,11 @@ export function ReaderView({
       .then(async (position) => {
         if (cancelled || !renderer) return;
         const activeRenderer = renderer;
-        activeRenderer.applyTheme(themeVars);
+        // The ref, not the closure: the theme can change while the book is
+        // still loading (M50.5 B, the operator's "book text in one theme, the UI
+        // in another"), and the effect below cannot catch that change, because
+        // `rendererRef` has no mounted rendition until this line.
+        activeRenderer.applyTheme(themeVarsRef.current);
         activeRenderer.setFocusMode(focusModeRef.current);
         // M43 §A corrective: a fresh renderer instance (e.g. toggling
         // render mode while a panel is already open) starts with no active
@@ -4283,6 +4277,17 @@ export function ReaderView({
                 y={dwellRing.y}
                 durationMs={DWELL_DURATION_MS}
                 refused={dwellRing.refused}
+                timed={dwellRing.touch ? dwellRing.touch.timed : true}
+                zone={dwellRing.touch?.zone}
+                onActivate={
+                  dwellRing.touch
+                    ? () => {
+                        const zone = dwellRing.touch!.zone;
+                        window.clearTimeout(dwellTimerRef.current);
+                        completeDwell(zone, () => extendTouchSelectionOntoPage(zone));
+                      }
+                    : undefined
+                }
               />
             )}
             {/* M31 A6, invariant 5 — "an affordance may not outlive its
@@ -4392,6 +4397,8 @@ export function ReaderView({
                 key="ask-pill"
                 left={pendingSelection.left}
                 top={pendingSelection.top}
+                bottom={pendingSelection.bottom}
+                placement={pendingSelection.placement}
                 onPickKind={handlePickKind}
                 onAsk={handleAsk}
                 onDefine={() => void handleDefine()}

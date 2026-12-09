@@ -85,12 +85,32 @@ export function turnZoneForVisibleX(
  * which decide whether a *declared* drag lands or springs back. */
 export const DECLARE_DRAG_PX = 6;
 
-/** M31 C1: touch's own declare threshold (DESIGN.md's touch table — "24px of
- * horizontal travel commits a page turn"). Bigger than `DECLARE_DRAG_PX` on
- * purpose: a mouse press already told the grab surface it was on grabbable
- * paper before the drag even started (hover arms it); a touch has no hover,
- * so the threshold alone is what tells an intentional swipe from the few px
- * of travel a finger reports just settling onto the glass. */
+/** M50.5 B3: how far a finger must travel along a dominant horizontal axis
+ * before the page lifts and follows it. Until B3 a touch drag was a discrete
+ * swipe that *committed* a turn at 24px and then played the curl
+ * (M31 C1). It is now the same grabbed-page gesture the mouse drives, and this
+ * only declares it. The release decides turn or fall back, by the fold's own
+ * thresholds. Bigger than `DECLARE_DRAG_PX`: a touch has no hover to say it is
+ * on grabbable paper, and a finger settling onto the glass, or resting for
+ * the platform's long-press, reports a few px of travel that must not lift
+ * the page. */
+export const DECLARE_TOUCH_DRAG_PX = 10;
+
+/** M50.5 B3: the declare threshold for a touch that lands at the page's outer
+ * edge (`TOUCH_EDGE_PX`). There is no ink there to select, so the corner lifts
+ * on the first few px ("it doesn't pick up at the edge", the operator on the
+ * iPad). */
+export const DECLARE_TOUCH_EDGE_PX = 2;
+
+/** M50.5 B3: the band, in px either side of the page card's left and right
+ * edges, that counts as the outer edge for a touch. 44px is the platform's
+ * minimum touch target. */
+export const TOUCH_EDGE_PX = 44;
+
+/** M31 C1's original touch threshold, kept for the one case B3 still turns
+ * discretely: a touch inside a section's iframe whose turn leaves the section
+ * (`TouchGestureCallbacks.canTrackTurn`). It commits the turn outright, so it
+ * stays at the size that kept a sliding tap from turning. */
 export const DECLARE_SWIPE_PX = 24;
 
 /**
@@ -104,9 +124,9 @@ export const DECLARE_SWIPE_PX = 24;
  * drag has no dominant horizontal axis and does nothing at all — which is also
  * what leaves M31 C9's downward departure gesture a clear field.
  *
- * `thresholdPx` defaults to the pointer's `DECLARE_DRAG_PX`; touch's swipe
- * (M31 C1) calls this with `DECLARE_SWIPE_PX` instead — same axis-dominance
- * test, a bigger gate before it fires.
+ * `thresholdPx` defaults to the pointer's `DECLARE_DRAG_PX`; touch calls this
+ * with `DECLARE_TOUCH_DRAG_PX` or `DECLARE_TOUCH_EDGE_PX` (M50.5 B3) instead —
+ * same axis-dominance test, a different gate before it fires.
  */
 export function declaredTurnDirection(
   dx: number,

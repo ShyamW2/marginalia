@@ -430,7 +430,14 @@ decide it together.**
   is the whole discriminator, because the platform only ever selects over ink. It cannot
   disagree with the platform the way a test of our own could. The hold-on-paper row above
   therefore needs no code: no selection appears, the swipe stays armed, the drag turns.
-- Thresholds: **24px** of horizontal travel commits a page turn; a departure needs **≥⅓ of
+- **The page follows the finger** (M50.5 B3, 2026-12-09). A one-finger horizontal drag is the
+  same grabbed-page gesture the mouse drives: the sheet lifts where the finger landed, tracks
+  it, and on release turns or falls back by the fold's own thresholds. *One exception:* a touch
+  on the text whose turn would leave the section turns discretely at 24px, because epub.js
+  replaces the section's iframe and the touch's event stream ends with it (decisions.md
+  2026-12-09, M50.5 B3).
+- Thresholds: **10px** of horizontal travel lifts the page (**2px** within 44px of the page's
+  outer edge, where there is no ink to select); a departure needs **≥⅓ of
   the page** travelled downward within **±20°** of vertical (±5° was proposed and is too tight
   to perform reliably on glass — decisions.md). Both only while `touches.length
   === 1`. A second finger landing cancels an uncommitted swipe outright (it is the start

@@ -52,3 +52,33 @@
   stroke-dashoffset: 0;
   animation: none;
 }
+
+/* M50.5 B3b: the touch form is a button. 44px is the touch-target floor; the
+   ring itself stays the same size as the mouse's, on paper. */
+.dwellRingTappable {
+  pointer-events: auto;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-bg) 88%, transparent);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.12);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dwellRingTappable:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.chevron {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

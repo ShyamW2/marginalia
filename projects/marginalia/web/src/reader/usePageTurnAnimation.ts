@@ -204,6 +204,22 @@ type TurnRenderer = "instant" | "slide" | "curl";
  * rendition, the container epub.js renders into, and the current spread
  * mode (M20 "spread-aware": the fold peels the near leaf only).
  */
+/** M50.5 B3: a live grab-drag, fed by whichever input is driving it. Moves
+ * are in viewport px. `cancel` releases without turning. */
+export interface GrabDrag {
+  move: (clientX: number, clientY: number) => void;
+  end: () => void;
+  cancel: () => void;
+}
+
+/** Where a grab-drag's events come from, as far as the gesture needs to know:
+ * whether the source can still deliver a release (the watchdog's question),
+ * and a hook to detach its listeners when the gesture ends by any path. */
+interface GrabDragSource {
+  isAlive: () => boolean;
+  onFinish?: () => void;
+}
+
 export interface PageTurnAnimationOptions {
   rendererRef: RefObject<EpubRenderer | PdfRenderer | null>;
   containerRef: RefObject<HTMLDivElement | null>;
@@ -278,6 +294,13 @@ export function usePageTurnAnimation({
   turnPageSlideToSectionGuarded: (spineIndex: number) => Promise<void>;
   /** ⚠️ M31 A5: takes no direction. The press arms; the drag decides. */
   handleGrabPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
+  /** M50.5 B3: a finger's grab, fed by ReaderView's touch state machine. */
+  startTouchDrag: (
+    direction: "prev" | "next",
+    down: { x: number; y: number },
+    declared: { x: number; y: number },
+    isAlive: () => boolean,
+  ) => GrabDrag | null;
 } {
   const stageControls = useAnimationControls();
   const stageReducedMotion = useReducedMotion();
@@ -823,18 +846,25 @@ export function usePageTurnAnimation({
   // way the page goes (DESIGN.md, "The pointer contract"). `down` is where the
   // paper was pinched; `declared` is where the pointer was when the axis was
   // settled, so the sheet picks up mid-gesture rather than snapping.
-  const beginGrabDrag = useCallback(
+  //
+  // ⚠️ M50.5 B3: this is the gesture *without its event source*. The mouse
+  // feeds it from window pointer events under the grab surface's capture
+  // (`beginGrabDrag` below). A finger feeds it from the touch state machine in
+  // ReaderView (`startTouchDrag`), because a touch on the text belongs to the
+  // section iframe: its moves and its release go only to that document, and
+  // pointer capture cannot reach across it. Everything that decides what the
+  // turn *does* lives here, once, for both.
+  const startGrabDrag = useCallback(
     (
-      surface: HTMLDivElement,
-      pointerId: number,
       direction: "prev" | "next",
       down: { x: number; y: number },
       declared: { x: number; y: number },
-    ) => {
+      source: GrabDragSource,
+    ): GrabDrag | null => {
       const container = containerRef.current;
       const card = cardRef.current;
       const renderer = rendererRef.current;
-      if (!container || !card || !renderer) return;
+      if (!container || !card || !renderer) return null;
 
       turnLockRef.current = true;
       setGestureActive(true);
@@ -961,8 +991,9 @@ export function usePageTurnAnimation({
         if (!useSlide) captureBackOfSheet(token, direction, cardRect, contentWidth);
       });
 
-      const onMove = (moveEvent: PointerEvent) => {
-        const { x: px, y: py } = foldPointerFor(moveEvent.clientX, moveEvent.clientY);
+      const onMove = (clientX: number, clientY: number) => {
+        if (finished) return;
+        const { x: px, y: py } = foldPointerFor(clientX, clientY);
         pointerRef.current = { x: px, y: py };
         // Progress follows the *pointer*, not any constrained fold point: an
         // edge peel that refuses to tilt should still commit when you drag
@@ -998,10 +1029,7 @@ export function usePageTurnAnimation({
       const detach = () => {
         window.clearTimeout(poll);
         window.clearTimeout(deadman);
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onUp);
-        surface.removeEventListener("lostpointercapture", onUp);
+        source.onFinish?.();
       };
 
       /**
@@ -1013,8 +1041,12 @@ export function usePageTurnAnimation({
        * awaits, so anything that rejected or hung stranded both: a curl
        * frozen mid-peel and a reader that had stopped responding to page
        * turns (PAGE_CURL.md §9).
+       *
+       * `cancelled` (M50.5 B3) is a release that must not turn: a second
+       * finger arrived, so the touch is a pinch now, not a page turn (M31 C6).
+       * The sheet falls back as a short drag's would.
        */
-      const onUp = async () => {
+      const onUp = async (cancelled = false) => {
         if (finished) return;
         finished = true;
         detach();
@@ -1025,7 +1057,7 @@ export function usePageTurnAnimation({
 
           const releasePointer = pointerRef.current;
           const startProgress = turnProgress.get();
-          const shouldCommit = ready && startProgress > 0.35;
+          const shouldCommit = !cancelled && ready && startProgress > 0.35;
           // Shared by both renderers' spring-backs. By CFI, not by a blind
           // step: at a section boundary epub.js's own step back does not
           // always land where the drag began (decisions.md 2026-08-03).
@@ -1076,7 +1108,7 @@ export function usePageTurnAnimation({
             // be conflated.
             const release = hingeRelease(anchor, releasePointer, leaf.width, leaf.height);
             if (release) {
-              const hingeCommit = release.progress > HINGE_COMMIT_AT;
+              const hingeCommit = !cancelled && release.progress > HINGE_COMMIT_AT;
               const sweep = hingeCommit ? release.toTurned : release.toRest;
               // Captured once at release, not read live off the curve for the
               // rest of the settle: a mid-settle arc change would jump the
@@ -1107,7 +1139,7 @@ export function usePageTurnAnimation({
                 SETTLE_ANIM_MS,
               );
             }
-          } else {
+          } else if (!cancelled) {
             // Snapshot never resolved before release (a very fast flick) — no
             // fold was ever visible, so run the turn as an animated one rather
             // than silently doing nothing. ⚠️ This is *not* a click: since M31
@@ -1142,7 +1174,7 @@ export function usePageTurnAnimation({
       // rather than blinking out.
       const tick = () => {
         if (finished) return;
-        if (!surface.isConnected || !surface.hasPointerCapture(pointerId)) {
+        if (!source.isAlive()) {
           void onUp();
           return;
         }
@@ -1154,10 +1186,11 @@ export function usePageTurnAnimation({
       // reader that needs reloading.
       deadman = window.setTimeout(() => void onUp(), MAX_GESTURE_MS);
 
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-      window.addEventListener("pointercancel", onUp);
-      surface.addEventListener("lostpointercapture", onUp);
+      return {
+        move: onMove,
+        end: () => void onUp(),
+        cancel: () => void onUp(true),
+      };
     },
     [
       turnProgress,
@@ -1174,6 +1207,65 @@ export function usePageTurnAnimation({
       rendererRef,
       readOrigin,
     ],
+  );
+
+  /** The mouse's event source for `startGrabDrag`: window pointer events,
+   * under the capture `handleGrabPointerDown` took on the grab surface. The
+   * capture is also what the watchdog polls. If the surface unmounts
+   * mid-drag, the capture goes to the sandboxed iframe and no release ever
+   * arrives (PAGE_CURL.md §9). */
+  const beginGrabDrag = useCallback(
+    (
+      surface: HTMLDivElement,
+      pointerId: number,
+      direction: "prev" | "next",
+      down: { x: number; y: number },
+      declared: { x: number; y: number },
+    ) => {
+      const onMove = (event: PointerEvent) => drag?.move(event.clientX, event.clientY);
+      const onUp = () => drag?.end();
+      const detach = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        surface.removeEventListener("lostpointercapture", onUp);
+      };
+      const drag = startGrabDrag(direction, down, declared, {
+        isAlive: () => surface.isConnected && surface.hasPointerCapture(pointerId),
+        onFinish: detach,
+      });
+      if (!drag) return;
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+      surface.addEventListener("lostpointercapture", onUp);
+    },
+    [startGrabDrag],
+  );
+
+  /**
+   * M50.5 B3: a finger's grab. The touch state machine in ReaderView calls this
+   * once a one-finger drag has declared a horizontal direction, then feeds the
+   * returned drag every move (viewport px) and its release. Null when a turn is
+   * already running, or there is no page to turn.
+   *
+   * Under reduced motion it is the slide, not an instant turn as for the mouse:
+   * a finger on glass expects the page to come with it, and a slide that tracks
+   * the finger is direct manipulation, not decoration (TASKS.md M50.5 B3).
+   * `startGrabDrag` already wears the slide whenever the renderer is not
+   * `"curl"`, and reduced motion resolves to `"instant"`.
+   */
+  const startTouchDrag = useCallback(
+    (
+      direction: "prev" | "next",
+      down: { x: number; y: number },
+      declared: { x: number; y: number },
+      isAlive: () => boolean,
+    ): GrabDrag | null => {
+      if (turnLockRef.current) return null;
+      return startGrabDrag(direction, down, declared, { isAlive });
+    },
+    [startGrabDrag],
   );
 
   /**
@@ -1274,5 +1366,6 @@ export function usePageTurnAnimation({
     turnPageSlideGuarded,
     turnPageSlideToSectionGuarded,
     handleGrabPointerDown,
+    startTouchDrag,
   };
 }

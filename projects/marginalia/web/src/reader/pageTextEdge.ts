@@ -152,3 +152,113 @@ function oneCharacterProbes(caret: Range): Range[] {
   }
   return probes;
 }
+
+/**
+ * M50.5 B3b: "has a **touch** selection reached the end of the page?" — the
+ * finger's half of M19.6's highlight-across-a-page-boundary.
+ *
+ * The mouse version asks where the *cursor* is (`cursorPastPageText`). A finger
+ * dragging iOS's selection handle gives the page no cursor at all: no
+ * mousemove, and the handle is native, so the moving end of the selection is
+ * the only position there is. So this asks about the selection's **focus**
+ * (the end the handle is moving): has it reached the page's last word, going
+ * forward, or its first word, going back?
+ *
+ * "Reached" allows only whitespace and punctuation between the focus and the
+ * page's edge caret, because iOS snaps a handle to word boundaries and stops
+ * short of a trailing comma or a closing quote. The edge carets come from the
+ * caller (`caretRangeAt` at the page's corners, as `cursorPastPageText` takes
+ * them), which keeps this testable without a layout engine.
+ */
+export interface SelectionEnds {
+  anchorNode: Node | null;
+  anchorOffset: number;
+  focusNode: Node | null;
+  focusOffset: number;
+  isCollapsed: boolean;
+}
+
+export function selectionFocusPageEdge(
+  doc: Document,
+  selection: SelectionEnds,
+  pageEndCaret: Range | null,
+  pageStartCaret: Range | null,
+): "prev" | "next" | null {
+  const { anchorNode, focusNode } = selection;
+  if (selection.isCollapsed || !anchorNode || !focusNode) return null;
+  const focus = collapsedAt(doc, focusNode, selection.focusOffset);
+  const anchor = collapsedAt(doc, anchorNode, selection.anchorOffset);
+  if (!focus || !anchor) return null;
+  const forward = anchor.compareBoundaryPoints(Range.START_TO_START, focus) < 0;
+  if (forward && pageEndCaret && onlyFillerBetween(doc, focus, pageEndCaret)) return "next";
+  if (!forward && pageStartCaret && onlyFillerBetween(doc, pageStartCaret, focus)) return "prev";
+  return null;
+}
+
+function collapsedAt(doc: Document, node: Node, offset: number): Range | null {
+  const range = doc.createRange();
+  try {
+    range.setStart(node, offset);
+  } catch {
+    return null;
+  }
+  range.collapse(true);
+  return range;
+}
+
+/** True when `from` is at or past `to`, or nothing but whitespace and
+ * punctuation lies between them. */
+function onlyFillerBetween(doc: Document, from: Range, to: Range): boolean {
+  if (from.compareBoundaryPoints(Range.START_TO_START, to) >= 0) return true;
+  const between = doc.createRange();
+  try {
+    between.setStart(from.startContainer, from.startOffset);
+    between.setEnd(to.startContainer, to.startOffset);
+  } catch {
+    return false;
+  }
+  return /^[\s\p{P}]*$/u.test(between.toString());
+}
+
+/**
+ * After a touch selection carries onto the next (or previous) page, both of
+ * iOS's handles are left on the page that just turned away, so the selection
+ * could not be dragged any further. This moves the focus to the end of the
+ * new page's first word (or the start of its last, going back), which puts a
+ * handle on the page the reader is looking at. `edgeCaret` is that page's
+ * first (or last) text position, from `caretRangeAt`.
+ */
+export function wordBoundaryFrom(edgeCaret: Range, zone: "prev" | "next"): { node: Node; offset: number } {
+  const node = edgeCaret.startContainer;
+  let offset = edgeCaret.startOffset;
+  if (node.nodeType !== 3) return { node, offset };
+  const text = (node as Text).data;
+  if (zone === "next") {
+    while (offset < text.length && /\s/.test(text[offset]!)) offset += 1;
+    while (offset < text.length && !/\s/.test(text[offset]!)) offset += 1;
+  } else {
+    while (offset > 0 && /\s/.test(text[offset - 1]!)) offset -= 1;
+    while (offset > 0 && !/\s/.test(text[offset - 1]!)) offset -= 1;
+  }
+  return { node, offset };
+}
+
+/** The viewport-free rect of a caret at (node, offset), in the section's own
+ * client coordinates: the collapsed range's rect where the engine gives one,
+ * else the neighbouring character's. Null when neither has a box. */
+export function caretRect(doc: Document, node: Node, offset: number): DOMRect | null {
+  const range = doc.createRange();
+  try {
+    range.setStart(node, offset);
+  } catch {
+    return null;
+  }
+  range.collapse(true);
+  const own = range.getBoundingClientRect();
+  if (own.height > 0) return own;
+  for (const probe of oneCharacterProbes(range)) {
+    const rects = probe.getClientRects();
+    if (rects.length > 0) return rects[rects.length - 1]!;
+  }
+  return null;
+}

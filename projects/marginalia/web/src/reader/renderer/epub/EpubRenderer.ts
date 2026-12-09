@@ -9,6 +9,7 @@ import { getSelectionContext, rangeFromTextOffsets } from "../../selectionContex
 import { audioTintStyle, markStyleForKind, searchMarkStyle } from "../../highlightKinds.js";
 import {
   chapterPageFromGeometry,
+  decideTurn,
   installTurnFix,
   readScrollGeometry,
   readTurnGeometry,
@@ -18,6 +19,7 @@ import {
 } from "../../pageTurn.js";
 import { computeReaderGap } from "../../readerGeometry.js";
 import { buildToc, type TocEntry } from "./toc.js";
+import { hardenSectionDocument } from "./sectionSandbox.js";
 import type {
   Locator,
   ReaderThemeVars,
@@ -103,8 +105,10 @@ function applyEpubTheme(rendition: Rendition, vars: ReaderThemeVars): void {
       // layout pass, so this rule only matters for the brief pre-layout
       // flash and any non-paginated fallback rendering.
       padding: "0 3rem !important",
-      // M31 C4: suppress iOS's "Save/Copy/Look Up" callout on a long-press
-      // without touching selection.
+      // M31 C4: suppresses iOS's long-press callout on links and images
+      // (Open / Save / Share). It does NOT suppress the Copy / Look Up menu on
+      // selected text: web content cannot (M50.5 §A3), so the pill sits on the
+      // other side of the selection from that menu instead (askPillPlacement.ts).
       "-webkit-touch-callout": "none !important",
       "user-select": "text !important",
     },
@@ -308,6 +312,9 @@ export class EpubRenderer implements ResourceRenderer {
     // book files rather than a single archive to fetch and unzip.
     const book: Book = ePub(`/api/resources/${resource.id}/file`, { openAs: "epub" });
     this.book = book;
+    // M50.5 B1: before anything can load a section (see sectionSandbox.ts for
+    // why the order matters, and why this replaces the sandbox flag).
+    book.spine.hooks.content.register((doc: Document) => hardenSectionDocument(doc));
     const rendition = book.renderTo(container, {
       width: "100%",
       height: "100%",
@@ -317,7 +324,10 @@ export class EpubRenderer implements ResourceRenderer {
       // least minSpreadWidth wide, falling back to one page below it.
       spread: opts.spread,
       minSpreadWidth: 960,
-      allowScriptedContent: false,
+      // M50.5 B1: true so WebKit runs the reader's own listeners inside the
+      // page. The book's scripts are kept dead by `hardenSectionDocument`'s
+      // CSP instead of by the sandbox flag. Never set this without that hook.
+      allowScriptedContent: true,
       // SPEC-GAP: epub.js's own column layout recomputes and re-applies
       // inline `padding-left/right: <gap/2>px !important` on every
       // render/resize, discarding theme-set body padding. Passing `gap`
@@ -639,6 +649,18 @@ export class EpubRenderer implements ResourceRenderer {
 
   getViewportRectForSelection(): DOMRect | null {
     return this.lastSelectionViewportRect;
+  }
+
+  /** M50.5 B3, EPUB-only: whether a turn in `direction` leaves the current
+   * section. epub.js then replaces the section's iframe, and a touch that
+   * began in it loses its event stream mid-gesture, so ReaderView turns
+   * discretely there instead of tracking the finger. The same decision the
+   * turn fix itself makes (`decideTurn`), so the two cannot disagree. */
+  turnLeavesSection(direction: "prev" | "next"): boolean {
+    if (this.flow === "scrolled") return false;
+    const manager = managerOf(this.rendition);
+    if (!manager?.container) return false;
+    return decideTurn(direction, readTurnGeometry(manager)).kind === "section";
   }
 
   /** All currently rendered iframe documents (up to two, in spread mode) —

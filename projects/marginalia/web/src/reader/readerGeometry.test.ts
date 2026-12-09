@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   computeReaderGap,
   DECLARE_DRAG_PX,
-  DECLARE_SWIPE_PX,
+  DECLARE_TOUCH_DRAG_PX,
+  DECLARE_TOUCH_EDGE_PX,
   declaredTurnDirection,
   DEPARTURE_FRACTION_OF_PAGE,
   DEPARTURE_MAX_ANGLE_DEG,
@@ -236,14 +237,17 @@ describe("declaredTurnDirection", () => {
     expect(declaredTurnDirection(50, 50)).toBeNull();
   });
 
-  it("M31 C1: touch's swipe threshold is bigger, and passed in rather than baked in", () => {
-    expect(DECLARE_SWIPE_PX).toBeGreaterThan(DECLARE_DRAG_PX);
-    expect(declaredTurnDirection(DECLARE_SWIPE_PX - 1, 0, DECLARE_SWIPE_PX)).toBeNull();
-    expect(declaredTurnDirection(-DECLARE_SWIPE_PX, 0, DECLARE_SWIPE_PX)).toBe("next");
-    expect(declaredTurnDirection(DECLARE_SWIPE_PX, 0, DECLARE_SWIPE_PX)).toBe("prev");
-    // Between the two thresholds: enough for a mouse drag, not yet a swipe.
-    expect(declaredTurnDirection(10, 0, DECLARE_SWIPE_PX)).toBeNull();
-    expect(declaredTurnDirection(10, 0)).toBe("prev");
+  it("M50.5 B3: touch's thresholds are passed in rather than baked in", () => {
+    // On the text, bigger than the mouse's: a settling or resting finger must not lift the page.
+    expect(DECLARE_TOUCH_DRAG_PX).toBeGreaterThan(DECLARE_DRAG_PX);
+    expect(declaredTurnDirection(DECLARE_TOUCH_DRAG_PX - 1, 0, DECLARE_TOUCH_DRAG_PX)).toBeNull();
+    expect(declaredTurnDirection(-DECLARE_TOUCH_DRAG_PX, 0, DECLARE_TOUCH_DRAG_PX)).toBe("next");
+    expect(declaredTurnDirection(DECLARE_TOUCH_DRAG_PX, 0, DECLARE_TOUCH_DRAG_PX)).toBe("prev");
+    // At the outer edge the corner lifts on the first few px.
+    expect(DECLARE_TOUCH_EDGE_PX).toBeLessThan(DECLARE_DRAG_PX);
+    expect(declaredTurnDirection(-DECLARE_TOUCH_EDGE_PX, 0, DECLARE_TOUCH_EDGE_PX)).toBe("next");
+    // Still axis-dominant: a vertical wobble at the edge is not a turn.
+    expect(declaredTurnDirection(3, 5, DECLARE_TOUCH_EDGE_PX)).toBeNull();
   });
 });
 

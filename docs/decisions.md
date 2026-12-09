@@ -3,7 +3,193 @@
 Short, dated entries. Newest first. Amend CLAUDE.md's "Settled decisions" when one of
 these changes the rules.
 
-## 2026-12-08 (latest) — the iPad arc is scheduled as M50–M55
+## 2026-12-09 (M50.5 B3b) — a touch selection carries over the page by a tap, not a dwell
+
+- **The ring is a button on touch.** When a touch selection's moving end (its focus) reaches
+  the page's last word, or its first word going back, the M19.6 ring appears beside it with a
+  chevron, and a tap turns one page with the selection intact (`completeDwell`, unchanged,
+  including its refusal at a section boundary). The selection's end then moves to the end of
+  the new page's first word, so a handle is on the page being looked at. Without that move,
+  both handles would be left on the page that turned away and the selection could not be
+  dragged further.
+- **Why not the mouse's 2 s dwell.** iOS's selection handles are native. If they send the page
+  no touch events (likely, and not yet confirmed on the device), a finger held at the edge and a
+  finger lifted look identical: a stable selection ending on the last word. A dwell would then
+  turn the page under anyone who simply selected a page's last sentence and lifted to press
+  Highlight. That is common, and the turn would carry the selection and the pill off-screen.
+  The dwell still runs, sweep and all, **when a touch is seen held down** in the section, so if
+  the device does deliver touches during a handle drag, the mouse's behaviour comes back for
+  free.
+- **Mouse unchanged.** The watcher returns at once unless the last selection input was touch
+  (B2's tracker), so `handleContentMouseMove`'s dwell is the only mouse path, as before.
+
+## 2026-12-09 (M50.5 B) — the iPad snapshot fault was the book's CSS sizing our root `<svg>`
+
+- PAGE_CURL.md §5's open fifth failure ("2x on iPad", M31 §0f–0h) is solved, and was not an
+  extent bug in a consumer. epub.js's paginated stylesheet carries
+  `svg { max-width: <column − padding>px !important; max-height: <height>px !important }`.
+  It reaches the snapshot's root `<svg>` because CSS in an SVG document is document-wide
+  (failure 2's rule). iOS WebKit lets it set the image's intrinsic size and macOS does not:
+  a 662×799 root reported 520×721 in simulator Safari. Fix: an inline `!important` size on the
+  root, which outranks any stylesheet. Second iOS-only defect found on the way: `onload` fires
+  before the SVG's nested `data:` images decode, so the bitmap had no illustrations. Fix:
+  `decode()`, then 50 ms when the page has an `<img>`.
+- Found by bundling the real `pageSnapshot.ts` into a probe served same-origin to simulator
+  Safari. The M50 note was right that the simulator reproduces it. Debug iOS rendering there,
+  not on the Mac, whose WebKit gets this right.
+
+## 2026-12-09 (M50.5 B3) — the page follows the finger; one gesture, two event sources
+
+- **A touch drag is the mouse's grab-drag, not a swipe.** `usePageTurnAnimation`'s gesture is
+  split from its event source: `startGrabDrag` returns `{ move, end, cancel }`. The mouse feeds it
+  from window pointer events under the grab surface's capture, unchanged. A finger feeds it from
+  the touch state machine (now `reader/touchGesture.ts`). It has to: a touch on the text belongs to
+  the section iframe, its moves and release go only to that document, and capture cannot cross
+  documents. Capture, advance-at-grab, the commit thresholds, the one exit and the watchdog are
+  shared. The watchdog asks the source whether it can still deliver a release.
+- **Thresholds.** 10px of dominant horizontal travel lifts the page on the text (up from the
+  mouse's 6px, because a settling or resting finger reports travel). 2px within 44px of the card's
+  outer edge, where there is no ink. The old 24px commit is gone, except below.
+- **Reduced motion gets the slide, tracking the finger**, where the mouse gets an instant turn. A
+  finger on glass expects the page to come with it.
+- **At a section edge, a touch on the text turns discretely**, at the old 24px. epub.js replaces
+  the iframe when a turn leaves the section, and the touch's stream dies with it. The page fell
+  back mid-drag (found driving it). *Rejected:* deferring the advance to release, which would
+  reveal a copy of the current page under the curl, the defect M20 step 2 fixed. Touches on the
+  parent-document paper still track across sections. `EpubRenderer.turnLeavesSection` asks the
+  same `decideTurn` the turn fix uses.
+- **Found while building, fixed:** the touch listeners are attached once, so they captured the
+  first render's `startTouchDrag`, when `pageTransition` was still its initial `"slide"`. A finger
+  got the slide while the mouse got the curl. They now go through a ref, as `turnPage` does.
+- **Open: the pane-resize handle straddles the card's right edge** (12px, `touch-action: none`),
+  inside the new 44px edge band. A finger landing on it resizes the reading pane and saves the
+  width. Not decided here (TASKS.md M50.5 B3).
+
+## 2026-12-09 (M50.5 B1) — sections get `allow-scripts`; a CSP keeps the book's scripts dead
+
+- **Decision: A2's option (a).** `EpubRenderer` passes `allowScriptedContent: true`, so each
+  section iframe is `sandbox="allow-same-origin allow-scripts"`, and a spine content hook
+  (`renderer/epub/sectionSandbox.ts`, `hardenSectionDocument`) rewrites every section before
+  epub.js serializes it into `srcdoc`. It does three things: (1) puts `<meta
+  http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none';
+  frame-src 'none'">` first in `<head>`, (2) removes every `<script>` in any namespace, and
+  (3) removes `<meta http-equiv="refresh">`.
+- **Why it is safe.** Turning on `allow-scripts` while keeping `allow-same-origin` is normally
+  the combination that lets framed content reach the parent. It is acceptable here only
+  because nothing the book supplies can run. `script-src 'none'` blocks `<script>`, inline `on*`
+  attributes and `javascript:` URLs. Removing the elements covers a script the HTML parser
+  would hoist ahead of the meta. `frame-src 'none'` exists because a nested `data:` or remote
+  frame does not inherit this policy but would inherit `allow-scripts`. `object-src 'none'`
+  covers plugins. The refresh is stripped because a self-navigation would carry `allow-scripts`
+  to a document this policy does not cover. `allow-top-navigation`, `allow-popups` and
+  `allow-forms` stay off. CSP governs what the *document* runs, not listeners the parent
+  attaches, and that is the whole trick.
+- **Verified, not assumed** (NOTES.md "M50.5 B1"). In an isolated harness in WebKit 26.5 and
+  Chromium: under the old sandbox WebKit runs no parent listener. Under the new one both engines
+  run the parent's `click` and `selectionchange` listeners, and none of four book vectors runs
+  (head `<script>`, inline `onclick`, `javascript:` link, nested `srcdoc` iframe). The control
+  (allow-scripts, no CSP) runs all four in both engines, so the harness can see a leak.
+- **Costs accepted.** A book's nested iframes no longer load (before, they loaded sandboxed and
+  script-free). This is rare in EPUBs and is the price of closing the inheritance gap. Scripted
+  EPUBs were never supported (`allowScriptedContent: false` since M1). The hook must be
+  registered before the first section loads, because epub.js caches a section's parsed
+  document and never re-runs the hook on it. That ordering is commented at the call site.
+- **Rejected.** (b) Parent-only listening: `selectionchange` inside an iframe never reaches the
+  parent document. (c) Rendering without an iframe: a renderer rewrite.
+- **One code path.** No new selection listener was added. epub.js's own `selectionchange` →
+  `selected` → `handleSelected` now runs in WebKit, so touch and mouse share it, with no
+  long-press timer (M31 C3).
+
+## 2026-12-08 (M50.5 §A) — the selection dead end is the sandbox; the app hides iOS's menu
+
+- **Why the pill never appears on iPad.** epub.js builds each section as a `srcdoc` iframe with
+  `sandbox="allow-same-origin"` and no `allow-scripts`. WebKit will not run a listener on that
+  document, even one that belongs to the parent. Chromium will. So in Safari and `WKWebView`,
+  `selectionchange`, `click` and the in-page touch handlers are all dead (NOTES.md "M50.5 §A",
+  A2). M31 C3 was built and checked only in Chromium. B1's fix changes a safety default and
+  will get its own entry.
+- **In the app, iOS's text edit menu is suppressed natively and only the pill shows**
+  (operator's choice, answering M54's open item). A `WKWebView` subclass empties `buildMenu(with:)`.
+  The selection handles stay. The web layer learns this through a host capability, never a
+  platform check (IPAD.md §3.4). In Safari it cannot be suppressed (A3), so B2's coexistence
+  stays there. *Rejected:* putting our actions inside iOS's menu (Highlight ▸ four kinds, Ask,
+  Define). It is native-feeling, and it keeps Copy and Look Up. But it renders our controls
+  in iOS's style in one host only, which breaks decision 12's one control system, and it is a
+  second list of actions to keep in step with the pill. *Cost accepted:* the app loses
+  Copy, Look Up and Translate. A Copy action on the pill would cover the one that matters
+  (Define already does most of Look Up's job). That addition is not yet scheduled.
+- **A4 (the snapshot hole) moves to after B3.** The curl cannot be driven slowly enough to
+  watch an edge until it follows the finger.
+
+## 2026-12-08 (M51) — the shape of `core/`'s seams, where IPAD.md §3.2 left it open
+
+- **`Files` is asynchronous; `Db` stays synchronous.** OPFS directory operations and the iOS
+  vault plugin have no synchronous form. The Node implementation does synchronous `fs` inside
+  `async`, so desktop ordering is unchanged. iOS gets real interleaving (NOTES.md "M51").
+- **A `Hash` seam that §3.2 did not list.** `node:crypto` can't compile in `core/`, and
+  WebCrypto is asynchronous. A JavaScript SHA-256 was tried first and measured 10× slower on
+  the desktop (307 ms against 31 ms per 100 MB), so each host brings its own.
+- **`Zip` is a library, not an interface:** `fflate` in `core/`, replacing `adm-zip`.
+- **A host installs itself once** (`setHost`). `Db` is still passed to each function, as it
+  was. Desktop-only LLM providers are registered by the host; `openai-compatible` is in `core/`.
+- **`core/` is compiled for a Web Worker** (`lib: WebWorker`, `types: []`), with a tripwire
+  file that fails the build if Node's types leak in through a dependency.
+- **Tests moved with their code** and run against `server/`'s Node host, so M53 can run the
+  same suite a second time against WASM SQLite.
+
+## 2026-12-08 (latest) — M50 passes; five rulings from the device, and M50.5 inserted
+
+M50's spike ran on the operator's iPad (iPadOS 27.2.1, 5.7 GB RAM) over four rounds. All
+four questions came back yes; numbers in NOTES.md "M50 verdict". The arc continues on
+IPAD.md §1 as written. What the device showed that the spec did not expect:
+
+- **OPFS stays.** The database survived a force-quit, a reboot, and a fill that wrote
+  139.6 GB against "important" capacity until iOS had purged 31.2 GB and had nothing left
+  to purge. Verify ran with the disk still full. `persist()` was refused every time, so
+  nothing may depend on it. *Residual risk accepted, not tested:* eviction while the app is
+  backgrounded and *another* app needs space, and the 7-day-idle case. The data lives under
+  `Library/WebKit/WebsiteData`, outside the system's cache purge. That location is believed
+  safe, not proven. Backstops: sync (M55) and §1's native-SQLite fallback.
+- **epub.js loads books over `XMLHttpRequest`, so §3.3's `fetch` interceptor alone cannot
+  serve them.** On the device, the fetch-only interceptor got 0 hits and `book.ready` never
+  resolved. ArrayBuffer, blob URL and an XHR shim all work, in 60–110 ms. **Ruling: the iOS
+  host also shims `XMLHttpRequest` for `/api/` paths**, routed to the same Worker handler as
+  `fetch`. *Rejected:* having `EpubRenderer` fetch the bytes itself and hand epub.js an
+  ArrayBuffer. That works, but it changes desktop renderer code to suit one host, which is
+  what §3.4 and settled decision 17c forbid. A shim lives entirely in `ios/`.
+- **The SAH pool can fail to install with `InvalidStateError` when the previous page still
+  holds its files' exclusive locks.** That happened on 3 of 6 returns from the real app to
+  the spike. The shipped app meets the same thing after any WebContent reload, a memory kill
+  included. **Ruling: M53's `Db` retries the pool install with backoff, and only after a
+  bounded wait shows a designed "library is busy" state.** Never an empty library.
+- **IPAD.md §2's "the touch layer is already done" was false.** M31 C's own record says
+  nothing in C was driven on a finger, and the doc carried forward a later, broader claim.
+  On the device, **in iPad Safari as well as in the app**, the selection pill never appears
+  (only iOS's edit menu does), and the curl does not follow the finger. Two of M31 C's
+  premises are in doubt. C3 assumed that the platform's long-press fires epub.js's
+  `selected` event. C4 assumed that `-webkit-touch-callout: none` suppresses the menu, but
+  that property is believed to govern the link and image long-press callout, not the text
+  edit menu. **Ruling: a new milestone, M50.5, finishes M31's touch work in iPad Safari,
+  before M54.** It is not part of M54, because it is broken in Safari today, independent of
+  the app, and a fix there carries into the app for free. M54 shrinks back to what genuinely
+  differs inside `WKWebView`.
+- **The reader ran at ~5 fps on the iPad, with layout and rendering near-continuous and one
+  core saturated.** That was measured on the Vite dev server over Tailscale with Timelines
+  recording, so it is pessimistic by an unknown margin. **Ruling: M50.5 opens with a
+  production-build frame-rate measurement, and M53 does not start until it is recorded.** If
+  it is poor, reader rendering work joins M50.5. It is not deferred to the app, because the
+  same slowness is in iPad Safari now.
+
+**Order from here:** M50.5 (operator and device, in Safari) runs alongside M51 → M52 (desktop
+only, unattended). Neither touches the other's files: M50.5 lives in `web/src/reader/`, and
+M51 and M52 in `server/` and `core/`. M53 waits for both, and for M50.5 §A's frame-rate
+number.
+
+**Also fixed on the way:** `web/vite.config.ts` allows `.ts.net` hosts
+(`server.allowedHosts`), so the iPad can reach the dev server by its Tailscale name. M53's
+dev loop needs the same.
+
+## 2026-12-08 (later still) — the iPad arc is scheduled as M50–M55
 
 The operator scheduled IPAD.md's I1–I6, in order, as TASKS.md M50–M55. The checklists moved
 from IPAD.md §6 to TASKS.md so there is one set of boxes. This supersedes "not scheduled"

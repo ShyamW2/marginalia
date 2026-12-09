@@ -3648,39 +3648,197 @@ key light stays over the left shoulder, and DESIGN.md and `FrontKeyLight` are un
 numbers (§) below refer to IPAD.md. M50 is a gate: a no on OPFS durability stops the arc
 until IPAD.md §1 is amended. M50 and M53 onward need the Mac (Xcode) and the iPad; M55
 needs the paid Developer account. M48 stays deferred and does not block this arc.
+*Amended 2026-12-08 after M50 (decisions.md):* **M50.5** is inserted. It finishes M31's touch
+work in iPad Safari and measures the reader's frame rate there. It runs alongside M51 → M52,
+which are desktop-only and touch none of its files, and M53 waits for both.
 
 ### M50 — iPad I1: Gate: a spike on a real iPad (1 session + the operator's device)
 
 A throwaway Capacitor shell, run from Xcode onto the iPad. It answers four questions, each
 recorded with numbers in NOTES.md:
-- [ ] **OPFS durability.** Write a 50 MB SQLite database through a synchronous access
+- [x] **OPFS durability.** Write a 50 MB SQLite database through a synchronous access
       handle, force-quit, reboot, and read it back. Then cause storage pressure and read it
       back again. If iOS evicts it, the database row of §1 changes to a native SQLite plugin
       with an async `Db`, and **I2's scope is re-estimated before it starts.**
-- [ ] **WASM SQLite speed** on the heaviest real queries (scan, search, context assembly),
+- [x] **WASM SQLite speed** on the heaviest real queries (scan, search, context assembly),
       compared with `better-sqlite3` on the Mac.
-- [ ] **epub.js and pdf.js inside `WKWebView`,** loading books through a custom scheme or
+- [x] **epub.js and pdf.js inside `WKWebView`,** loading books through a custom scheme or
       blob URLs, with highlighting, the selection callout and the page snapshot (PAGE_CURL.md
       §5's fifth failure was iPad-specific).
-- [ ] **Memory:** the Desk, the shelf and a page turn on the operator's iPad without a
+- [x] **Memory:** the Desk, the shelf and a page turn on the operator's iPad without a
       WebView reload.
 
-- [ ] **Verify:** run the acceptance below for real, on the app or device it names.
+- [x] **Verify:** run the acceptance below for real, on the app or device it names.
 
 _Acceptance (can fail): all four have a recorded yes or no with numbers. A no on the first
 stops the arc until §1 is amended._
 
+_**Passed 2026-12-08:** four yeses, numbers in NOTES.md "M50 verdict". The rulings that came
+out of it (XHR, the pool retry, M50.5) are in decisions.md 2026-12-08 (latest)._
+
+### M50.5 — Finish M31's touch work, on the iPad in Safari (operator + device)
+
+M31 C was built with no touch device in reach, and its own record says nothing in it was
+driven on a finger (TASKS_DONE.md M31 C/D). M50 then drove it on the operator's iPad. **In
+iPad Safari, not just in the app,** the selection pill never appears (only iOS's edit menu
+does), and the curl does not follow the finger. The reader also ran at ~5 fps, but on the
+dev server with Timelines recording, so that number is not yet trustworthy (NOTES.md "M50
+verdict", decisions.md 2026-12-08 latest).
+
+**Where it runs:** iPad Safari over Tailscale (decisions.md 2026-08-27): `pnpm dev` to
+iterate, and the production build (`pnpm build && pnpm start`, or
+`scripts/serve-private.sh`) for anything measured. **Not in the Capacitor app**: whatever is
+fixed in Safari carries into the app for free, and what differs there is M54's job.
+**Scope:** `web/src/reader/` and its CSS. Nothing in `server/`, so it runs in parallel with
+M51/M52. Read PAGE_CURL.md before touching the curl, and DESIGN.md's gesture rules before
+touching any gesture.
+
+#### A. Measure first. §B's scope depends on these answers.
+
+Record every answer, with numbers, in NOTES.md "M50.5 §A" before writing §B code.
+
+- [x] **A1. Frame rate on a production build.** iPad Safari, production build, Web
+      Inspector's Timelines with **Screenshots off** (screenshots cost real frame time;
+      M50 round 4 had them on). Record median and p95 frame time for: 20 curl turns, 20
+      slide turns, opening a book from the Desk, and a search. Also record the operator's
+      verdict, smooth or not. **If the median during a curl is over 33 ms (under 30 fps),
+      B4 is in scope.** This number also gates M53 (decisions.md).
+      _Done 2026-12-08: curl median 16.6 ms (60 fps, Safari's 60 fps cap on). B4 is out of
+      scope and M53's gate is met. Book-open shader freezes (2.0 s / 1.7 s) and a ~1 s Scan
+      stall are recorded in NOTES.md "M50.5 §A", both outside this milestone's scope._
+- [x] **A2. Does a long-press selection reach the reader at all?** M31 C3 assumed that the
+      platform's long-press fires epub.js's `selected`, which reaches `handleSelected` and
+      shows the pill. That was never checked. On the device, with the remote Web Inspector
+      console, log the chain: `selectionchange` in the iframe document, then the
+      renderer's `selected` event, then `handleSelected`, then the pill's render and its
+      computed position. Record **where the chain stops**. Also record the case where it
+      fires and the pill renders off-screen or underneath something. ⚠️ M50's spike used
+      plain epub.js `selected` and got no callout either, so suspect the event first, not
+      the pill.
+      _Done 2026-12-08: the chain stops before step 1. epub.js's `sandbox="allow-same-origin"` (no
+      `allow-scripts`) makes WebKit refuse to run any listener on the section document, so
+      `selectionchange`, taps and in-page touch handlers are all dead in Safari. B1's options are in
+      NOTES.md "M50.5 §A"._
+- [x] **A3. Can web content suppress iOS's text edit menu?** C4 relied on
+      `-webkit-touch-callout: none`. That property is believed to govern the long-press
+      callout on links and images, not the Copy / Look Up / Share menu on selected text.
+      Confirm on the device, and record **where iOS places its menu** relative to the
+      selection (above, below, and when it flips). Expected answer: Safari cannot suppress
+      it, so §B2 is coexistence. Suppression inside the app is native work for M54
+      (`WKWebView` edit-menu customisation), not this milestone.
+      _Done 2026-12-08: it cannot be suppressed. The menu sits below the selection and flips above
+      on the page's last line, so B2 is coexistence (pill above by default, below when iOS flips)._
+- [x] **A4. Does the snapshot hole exist in Safari?** ⚠️ _Deferred until after B3 (2026-12-08): the
+      curl cannot be driven slowly enough to watch an edge until it follows the finger._ M50's automated check found 4.62%
+      transparent pixels in the page snapshot inside `WKWebView` (the image looked right by
+      eye). Watch curls in Safari for a hole or a missing strip at an edge, and use a dark
+      background so it shows. If one is visible, it is fixed in §B5. If not, it stays with
+      M54.
+      _Closed 2026-12-09 (operator, on the device): after B5b, a curl and a book opening look
+      like the Mac's, with no hole or missing strip. B5 is not needed. M54 re-checks the 4.62%
+      inside `WKWebView`, where it was measured (NOTES.md "M50.5 Verify")._
+
+#### B. Build
+
+- [x] **B1. The pill appears on a touch selection.** Fix the link A2 found broken. If
+      epub.js's `selected` does not fire on touch, drive selection from the iframe's
+      `selectionchange`, debounced until the selection settles, through the same
+      `hasLiveSelection()` / `handleSelected` path. ⚠️ M31 C3's rule stands: **no
+      long-press timer**, because the platform owns the hold. Keep it to one code path:
+      touch must not get a second `handleSelected`.
+      _Built 2026-12-09: A2's option (a). `allow-scripts` plus a CSP meta (`sectionSandbox.ts`), so
+      epub.js's own `selectionchange` → `selected` path runs in WebKit and no new path was added.
+      Verified in Playwright WebKit against the real reader: the pill appears, clicks reach the
+      page, and no book script runs (NOTES.md "M50.5 B1", decisions.md 2026-12-09). The long-press
+      on the device belongs to the milestone's Verify._
+- [x] **B2. The pill coexists with iOS's menu** (if A3 says it cannot be suppressed). Place
+      the pill on the opposite side of the selection from where A3 recorded iOS's menu, and
+      flip it when iOS's menu flips. Both must be fully visible and tappable at once,
+      including for a selection on the first line of the page and on the last. Keep C4's
+      `-webkit-touch-callout: none` (it still governs links), but correct its comment so it
+      no longer claims to suppress the edit menu.
+      _Built 2026-12-09 (`askPillPlacement.ts`): touch goes above, or below past 75% of the
+      viewport; mouse is always above. The pill also nudges itself inside the window (the
+      operator saw it run off the edge on edge-of-page selections). Verified in Playwright WebKit
+      (NOTES.md "M50.5 B2"). Calibrated on the device: the flip is at 50%. With no iOS menu
+      (mouse, trackpad, the app after M54) the pill stays above unless too close to the top._
+- [x] **B3. The curl follows the finger.** Today a one-finger swipe commits a turn after
+      24 px and then *plays* the curl. Instead, a one-finger horizontal drag drives the same
+      grabbed-corner curl the mouse drives (`PageCurl.tsx`, `pageFold.ts`), from the first
+      move: the page lifts at the touch point, follows the finger, and on release completes
+      or falls back by the same threshold the mouse uses. A touch that lands at the page's
+      outer edge lifts the corner at once (the operator's "doesn't pick up at the edge").
+      ⚠️ M31's rules all still hold: a tap never turns, a selection disarms the drag for the
+      rest of that touch (C5), a second finger is a pinch (C6), and a vertical drag is
+      departure (C9). Reduced motion gets the slide, following the finger the same way.
+      _Built 2026-12-09: one gesture, two event sources (decisions.md 2026-12-09, M50.5 B3). Driven
+      with real touch input in the reader (NOTES.md "M50.5 B3"). Exception: a touch on the text
+      whose turn leaves the section turns discretely. **Open:** the pane-resize handle sits inside
+      the right edge band, and a finger there resizes the pane. **Device check:** the feel, and
+      that a selection handle never turns. Feel passed on the device 2026-12-09._
+- [x] **B3b. Cross-page selection on touch** (operator, 2026-12-09; after B3). Dragging iOS's
+      selection handle past the page's last word, or before its first, dwells with the loading
+      ring and turns the page, as M19.6's mouse drag does, so a highlight can span pages. The
+      mouse path is fed by `mousemove`, which a handle drag never sends (NOTES.md "M50.5 B2",
+      "Cross-page selection on touch"). May move to its own milestone if B3 runs long.
+      _Built 2026-12-09, as a **tap** (decisions.md 2026-12-09, M50.5 B3b): the ring appears
+      beside the selection's moving end once it reaches the page's last (or first) word, and a
+      tap turns one page and moves the selection's end onto the new page. The 2 s dwell runs
+      only while a touch is seen held down. Driven with real touch input in Chromium (NOTES.md
+      "M50.5 B3b"). **Device check:** whether iOS sends touches during a handle drag (if so, the
+      dwell runs too), and the feel. Both passed on the device 2026-12-09: the ring feels right, and
+      holding a finger on a handle at the page's edge runs the 2 s hold._
+- [x] **B4. Reader rendering (only if A1 fails).** _Not needed: A1 passed._ Profile the curl turn on the device
+      first; do not guess. Fix the largest costs and record before/after frame times in
+      NOTES.md. The likely suspects are what the round-4 timeline showed: near-continuous
+      Layout & Rendering, and one core saturated. ⚠️ Any change to the snapshot or the fold
+      follows PAGE_CURL.md §5. Four of its rules exist because the obvious fix renders a
+      plausible but wrong bitmap.
+- [x] **B5b. The "2x on iPad" snapshot** (operator, 2026-12-09; PAGE_CURL.md §5's open fifth
+      failure, M31 §0f–0h). Curl, slide and opening drew the departing page magnified, cropped,
+      out of proportion, with gaps above and below.
+      _Fixed 2026-12-09: the book's CSS sized our root `<svg>` (decisions.md 2026-12-09, M50.5 B).
+      Reproduced and verified in simulator Safari (NOTES.md "M50.5 B — the iPad snapshot").
+      Illustrations were also missing on iOS; fixed alongside. This may also be A4's 4.62%.
+      **Device check:** a curl and a book opening look like the Mac's. Passed 2026-12-09._
+- [x] **B6. Operator findings, 2026-12-09** (NOTES.md "M50.5 B — theme and scrubber").
+      A theme chosen in one room reverted when the next room mounted, and the book text could
+      open in a different theme from the chrome. The scrub dial's chapter label stayed on the
+      book's first entry. _Fixed and driven in the real app. Passed on the device 2026-12-09._
+- [x] **B5. The snapshot hole (only if A4 shows it).** _Not needed: A4 showed no hole._ Locate the transparent region
+      (rows or columns, which edge) and fix its cause in `pageSnapshot.ts`, per PAGE_CURL.md
+      §5.
+
+- [x] **Verify:** run the acceptance below for real, on the app or device it names.
+
+_Acceptance (on the iPad, in Safari, production build): a long-press on a word gives a
+selection, and the pill appears beside it, with iOS's menu also showing and both fully
+tappable. That holds on the page's first and last lines. Highlight from the pill paints.
+Dragging a selection handle adjusts the selection and never turns. A one-finger drag from the
+page's outer edge lifts the page, which follows the finger; releasing past the threshold turns
+exactly one page, and releasing short returns it. A tap never turns. A pinch resizes text. A
+vertical drag leaves the book. A1's numbers are recorded, and if B4 ran, the median frame time
+during a curl is ≤ 33 ms. **On the Mac, nothing changes:** the mouse curl, mouse selection,
+the pill and the keyboard behave exactly as before, and the web suite passes._
+
+_**Passed 2026-12-09** on the iPad in Safari; record in NOTES.md "M50.5 Verify". Deferred to
+v2 iPad refinements: the vertical drag works, but should close the book faster and drop it
+onto the Desk, like leaving an app._
+
 ### M51 — iPad I2: `core/` extracted (desktop only; no behaviour change)
 
-- [ ] Move everything in §2 that ports into `core/`, behind `Db`, `Files`, `Zip`, `Canvas`,
+- [x] Move everything in §2 that ports into `core/`, behind `Db`, `Files`, `Zip`, `Canvas`,
       `Secrets` and `Platform`. `server/` provides the Node implementations.
-- [ ] `core/` compiles without `@types/node`.
-- [ ] REFACTORING.md applies: it is measured before and after, and behaviour is unchanged.
+- [x] `core/` compiles without `@types/node`.
+- [x] REFACTORING.md applies: it is measured before and after, and behaviour is unchanged.
 
-- [ ] **Verify:** run the acceptance below for real, on the app or device it names.
+- [x] **Verify:** run the acceptance below for real, on the app or device it names.
 
 _Acceptance: the full server and web suites pass unchanged; the Electron app builds and runs
 a book end to end; `core/` has zero `node:` imports._
+
+_**Built 2026-12-08**, merged into `main` as `f6f5408`. Measurements, what was verified and
+how, and what M52/M53 need to know: NOTES.md "M51"._
 
 ### M52 — iPad I3: Handlers, not Express (desktop only; no behaviour change)
 
@@ -3694,9 +3852,21 @@ streamed Define and a jobs stream behave exactly as before in the real app._
 
 ### M53 — iPad I4: The iOS host (separate libraries)
 
+⚠️ **Do not start until M50.5 §A1's frame-rate number is recorded** (decisions.md
+2026-12-08 latest). If it is poor, the reader work in M50.5 §B4 comes first.
+
 - [ ] `ios/`: the Capacitor project, the Worker running `core/`, the `/api` interceptor and
-      asset serving.
-- [ ] WASM SQLite `Db`, OPFS `Files`, Keychain `Secrets`.
+      asset serving. ⚠️ **The interceptor covers `XMLHttpRequest` as well as `fetch`**
+      (IPAD.md §3.3): epub.js loads books over XHR, and M50 measured a fetch-only
+      interceptor at 0 hits with a book that never opened. Both route `/api/` to the same
+      Worker handler. Do not change `EpubRenderer` to suit this host.
+- [ ] WASM SQLite `Db`, OPFS `Files`, Keychain `Secrets`. ⚠️ **The SAH pool install retries
+      with backoff** (IPAD.md §3.2): M50 saw `InvalidStateError` on 3 of 6 returns from
+      another page that still held the files' locks, and a WebContent reload hits the same
+      thing. After a bounded wait (a few seconds), show a designed "library is busy, retrying"
+      state. **Never present an empty library.**
+- [ ] Capacitor 9 drops user scripts added in `webViewConfiguration(for:)`; add them in
+      `capacitorDidLoad()` (NOTES.md "M50", `CAPBridgeViewController.swift:303`).
 - [ ] `chatgpt-signin` provider (re-read its terms first, §4); `openai-compatible` with the
       Gemini free-tier notice.
 - [ ] Importing from the Files app and the share sheet.
@@ -3716,6 +3886,16 @@ folder, force-quit and find everything still there._
       areas without Safari's chrome, the keyboard, the selection callout, the
       reduced-motion and lost-WebGL floors, and WebGL memory.
 - [ ] Hidden-by-capability states look designed (no audio controls, no Claude presets).
+- [ ] **Suppress iOS's text edit menu natively, leaving only the pill** (decided 2026-12-08,
+      decisions.md "M50.5 §A"). A `WKWebView` subclass returns an empty menu from
+      `buildMenu(with:)`. The selection handles stay. `web/` hides B2's coexistence placement
+      through a host capability, never a platform check (IPAD.md §3.4). Confirm the menu
+      stays empty for a selection inside epub.js's sandboxed section iframe.
+- [ ] The page snapshot's transparent pixels (M50: 4.62%, `WKWebView` only). M50.5 A4 saw no
+      hole in Safari after B5b (the root `<svg>` fix), which may have been the cause. Re-run M50's
+      automated check inside the app: if it is now ~0%, close this.
+- [ ] Nothing may detect the iPad from the user agent: `WKWebView` reports a desktop Mac
+      (`Macintosh; Intel Mac OS X 10_15_7`).
 
 - [ ] **Verify:** run the acceptance below for real, on the app or device it names.
 

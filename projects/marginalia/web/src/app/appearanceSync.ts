@@ -37,6 +37,17 @@ export function resetAppearanceSettingsCache(): void {
  * successful write, and reconciliation never regresses a tab's own change
  * because it only adopts the server's value on mount, not continuously. */
 export function pushAppearanceSetting(update: SettingsUpdate): void {
+  // Keep the page-load snapshot current. Every room mounts its own
+  // `NavCluster`, and so its own `useTheme`, which reconciles against this
+  // cache on mount. While the cache still held the page-load value, opening a
+  // book reverted a theme just chosen on the Desk, and leaving the reader
+  // reverted one chosen there (M50.5 B, 2026-12-09). The same applied to
+  // accent, paper tint and the desk view.
+  if (inFlight) {
+    inFlight = inFlight.then((settings) =>
+      settings ? ({ ...settings, ...update } as Settings) : settings,
+    );
+  }
   fetch("/api/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },

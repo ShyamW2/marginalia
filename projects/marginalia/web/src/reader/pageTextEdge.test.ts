@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pointIsOverInk } from "./pageTextEdge.js";
+import { pointIsOverInk, selectionFocusPageEdge, wordBoundaryFrom } from "./pageTextEdge.js";
 
 /**
  * M31 A2. A fake document standing in for one line of laid-out text, so the
@@ -119,5 +119,65 @@ describe("pointIsOverInk", () => {
   it("reports paper when the engine offers no caret at all", () => {
     const empty = { caretRangeFromPoint: () => null } as unknown as Document;
     expect(pointIsOverInk(empty, 10, 10)).toBe(false);
+  });
+});
+
+describe("selectionFocusPageEdge (M50.5 B3b)", () => {
+  // A real jsdom document: the page's last line ends "…for top airspeed," and
+  // the next page starts "fastest transcontinental flight".
+  function setup() {
+    document.body.innerHTML = "<p>He set world records for top airspeed, fastest transcontinental flight</p>";
+    const text = document.body.querySelector("p")!.firstChild as Text;
+    const at = (offset: number) => {
+      const r = document.createRange();
+      r.setStart(text, offset);
+      r.collapse(true);
+      return r;
+    };
+    const pageEnd = text.data.indexOf(",") + 1; // the page's last text position
+    return { text, at, pageEnd };
+  }
+  const ends = (anchorNode: Node, anchorOffset: number, focusNode: Node, focusOffset: number) => ({
+    anchorNode,
+    anchorOffset,
+    focusNode,
+    focusOffset,
+    isCollapsed: anchorNode === focusNode && anchorOffset === focusOffset,
+  });
+
+  it("is 'next' when the focus reaches the page's last word, short of its comma", () => {
+    const { text, at, pageEnd } = setup();
+    const lastWordEnd = text.data.indexOf("airspeed") + "airspeed".length;
+    expect(selectionFocusPageEdge(document, ends(text, 3, text, lastWordEnd), at(pageEnd), at(0))).toBe("next");
+  });
+
+  it("is null mid-page: a selection that has not taken the last word", () => {
+    const { text, at, pageEnd } = setup();
+    expect(selectionFocusPageEdge(document, ends(text, 3, text, 10), at(pageEnd), at(0))).toBeNull();
+  });
+
+  it("is 'prev' only when the focus is the selection's start and reaches the page's first word", () => {
+    const { text, at, pageEnd } = setup();
+    expect(selectionFocusPageEdge(document, ends(text, 20, text, 0), at(pageEnd), at(0))).toBe("prev");
+    // The same range, focus at the end: a selection that merely *begins* at
+    // the top of the page offers no backward turn.
+    expect(selectionFocusPageEdge(document, ends(text, 0, text, 20), at(pageEnd), at(0))).toBeNull();
+  });
+
+  it("is null for a collapsed selection", () => {
+    const { text, at, pageEnd } = setup();
+    expect(selectionFocusPageEdge(document, ends(text, 5, text, 5), at(pageEnd), at(0))).toBeNull();
+  });
+});
+
+describe("wordBoundaryFrom (M50.5 B3b)", () => {
+  it("lands after the new page's first word, or before its last", () => {
+    document.body.innerHTML = "<p>  fastest transcontinental flight</p>";
+    const text = document.body.querySelector("p")!.firstChild as Text;
+    const caret = document.createRange();
+    caret.setStart(text, 0);
+    expect(wordBoundaryFrom(caret, "next").offset).toBe("  fastest".length);
+    caret.setStart(text, text.data.length);
+    expect(wordBoundaryFrom(caret, "prev").offset).toBe(text.data.lastIndexOf("flight"));
   });
 });

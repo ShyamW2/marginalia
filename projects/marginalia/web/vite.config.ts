@@ -33,6 +33,9 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    // Lets the iPad reach the dev server over Tailscale (M50 probe 4, M53's dev loop).
+    // Vite's DNS-rebinding guard rejects unknown hostnames; tailnet names are ours.
+    allowedHosts: [".ts.net"],
     proxy: {
       "/api": {
         target: "http://localhost:5175",

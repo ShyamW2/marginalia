@@ -21,7 +21,7 @@ code without changing what it does. The operator ruled this explicitly on 2026-1
 |---|---|
 | Shell | **Capacitor.** A native iPadOS app hosting `web/` in `WKWebView`, with small Swift plugins for what the browser engine can't do. It is the closest iOS equivalent of Electron, with one difference that shapes the whole arc: **there is no Node.** §3 covers the consequences. |
 | Where the server runs | **On the device**, in a Web Worker inside the app. No second machine is needed. The Tailscale route the iPad uses today (decisions.md 2026-08-27) stays as a dev convenience. It is not the product. |
-| Database | **WASM SQLite in that Worker, persisted to OPFS**, using synchronous access handles so the server's synchronous `better-sqlite3` style carries over. **Gated on I1** (§6): if OPFS is not durable inside an installed app, this row changes before anything else is built. |
+| Database | **WASM SQLite in that Worker, persisted to OPFS**, using synchronous access handles so the server's synchronous `better-sqlite3` style carries over. **I1 passed (2026-12-08):** the database survived a force-quit, a reboot, and a disk filled until iOS had nothing left to purge, and `persist()` is refused, so nothing depends on it. *Residual risk, accepted untested:* eviction while backgrounded, when another app needs space, and the 7-day-idle case. Backstops: sync (§5), and Capacitor's native SQLite plugin (§8) if eviction is ever seen. |
 | Targets | **iPadOS only.** The app may run on an iPhone, but no layout is designed or verified for one. |
 | LLM providers | **`chatgpt-signin`** (new: OpenAI's official "Sign in with ChatGPT", drawing on the plan's allowance) and **`openai-compatible`** (existing: Gemini through AI Studio, OpenRouter, a remote Ollama, and so on). **No Claude on iOS** (§4). |
 | Audio | **Shelved on iOS.** Kokoro, the ONNX runtime and its 200+ MB of weights stay desktop-only. The UI hides audio through a capability flag (§3.4). |
@@ -62,10 +62,16 @@ Facts the plan depends on:
   one book has one id everywhere.
 - **Deletes are hard** (`annotations/highlights.ts:432-445`), and not every mutable table
   has `updated_at`. I6 changes both.
-- **The touch layer is already done.** M31 was verified on a real iPad in Safari: the
-  manifest, `100dvh`, safe areas, the gesture set and the selection callout. I5 is
-  therefore what changes when the same UI runs in `WKWebView` instead of Safari. It is not
-  a touch redesign.
+- **The touch layer is not done** *(corrected 2026-12-08 by I1; this line said it was)*.
+  M31's §0 layout work (the manifest, `100dvh`, safe areas) was verified on the iPad. Its
+  touch section C was not: its own record says nothing in it was driven on a finger. On the
+  device, in Safari as well as in the app, the selection pill never appears, and the curl
+  does not follow the finger. **M50.5 finishes that work in Safari, before I4.** I5 then
+  stays what it was meant to be: what changes when the same UI runs in `WKWebView`
+  instead of Safari, not a touch redesign.
+- **The reader's frame rate on the iPad is unmeasured on a production build.** I1 saw ~5 fps
+  on the dev server, with Timelines recording. M50.5 §A1 measures it properly, and I4 waits
+  for the number.
 
 ---
 
@@ -94,10 +100,11 @@ as `LLMProvider` (CLAUDE.md "One narrow seam per subsystem").
 
 | Seam | Desktop (`server/`) | iOS (`ios/`) |
 |---|---|---|
-| `Db`: prepare/run/get/all/transaction, **synchronous** | `better-sqlite3` | WASM SQLite + OPFS sync access handle |
-| `Files`: read, write, list and remove under named roots (library, cache, vault) | `node:fs` under `paths.ts` | OPFS for library and cache; the bookmark plugin for the vault |
+| `Db`: prepare/run/get/all/transaction, **synchronous** | `better-sqlite3` | WASM SQLite + OPFS sync access handle. **The pool install retries with backoff**: the handles are exclusive locks, and I1 saw `InvalidStateError` while a departing page still held them, which a WebContent reload reproduces. After a bounded wait, show a designed "busy" state, never an empty library. |
+| `Files`: read, write, list and remove under named roots (library, digests, models, dictionary) and the picked vault folder, **asynchronous** | `node:fs` under `paths.ts` | OPFS for library and cache; the bookmark plugin for the vault |
 | `Zip`, `Canvas` | `fflate` (both hosts), `@napi-rs/canvas` | `fflate`, `OffscreenCanvas` |
-| `Secrets` | the existing settings store | Keychain plugin |
+| `Hash`: SHA-256, synchronous *(added in M51)* | `node:crypto` | a JavaScript digest |
+| `Secrets` (synchronous reads) | the existing settings store | Keychain plugin, loaded at boot and written through |
 | `Platform.capabilities()` | everything on | `audio: false`, `cliProviders: false`, `vault` set by the plugin |
 
 **One migrations file runs on both.** No platform ever gets its own schema.
@@ -108,12 +115,18 @@ The route modules become plain handlers: `(request) => Response | Promise<Respon
 the web-standard `Request`/`Response` types. Streams are `ReadableStream` bodies.
 - **Desktop:** a thin Express adapter mounts the handler table, so the HTTP API is
   byte-identical to today's.
-- **iOS:** the main thread installs a `fetch` interceptor. Any request whose path starts
-  with `/api/` is posted to the Worker, and the Worker's `Response` (streamed body included)
-  is handed back. Everything else goes to the real `fetch`.
-- **Asset URLs** (book files that epub.js and pdf.js load, page images): the iOS app
-  answers these from OPFS, through a Capacitor custom-scheme handler or blob URLs, whichever
-  I1 shows epub.js handles. The UI keeps asking for the same paths.
+- **iOS:** the main thread installs a `fetch` interceptor **and an `XMLHttpRequest` shim**.
+  Any request whose path starts with `/api/` is posted to the Worker, and the Worker's
+  `Response` (streamed body included) is handed back. Everything else goes to the real
+  `fetch` / XHR. *Why both (I1, 2026-12-08):* epub.js loads books with `XMLHttpRequest`
+  (`epubjs/src/utils/request.js`). On the device, a fetch-only interceptor got 0 hits and
+  `book.ready` never resolved, while the XHR shim opened the book in 13–25 ms. Changing
+  `EpubRenderer` to fetch bytes itself was rejected, because it bends desktop code to one host
+  (§3.4).
+- **Asset URLs** (book files that epub.js and pdf.js load, page images) go through the same
+  interceptor and shim, answered from OPFS. The UI keeps asking for the same paths. pdf.js
+  and its module worker load from `capacitor://localhost/assets/` without help (I1: page 1
+  rendered in 34 ms).
 
 ### 3.4 Capabilities, never platform checks
 
@@ -211,7 +224,8 @@ work.
 
 | Here | TASKS.md | What |
 |---|---|---|
-| I1 | M50 | Gate: a spike on a real iPad |
+| I1 | M50 | Gate: a spike on a real iPad. **Passed 2026-12-08** |
+| — | M50.5 | M31's touch work finished, and the frame rate measured, in iPad Safari (inserted after I1; runs alongside I2–I3) |
 | I2 | M51 | `core/` extracted |
 | I3 | M52 | Handlers, not Express |
 | I4 | M53 | The iOS host |
