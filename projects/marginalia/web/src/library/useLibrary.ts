@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type DragEvent } from "react";
 import type { ResourceSummary } from "@marginalia/shared";
 import { formatPublishSummary, runPublish } from "./publish.js";
 import { useJobs } from "../jobs/JobsContext.js";
+import { receiveExternalImports } from "./externalImports.js";
 
 export interface UploadItem {
   id: string;
@@ -52,6 +53,11 @@ export function useLibrary() {
   useEffect(() => {
     fetchResources();
   }, []);
+
+  // Books the host was handed from outside the page (externalImports.ts).
+  const importFilesRef = useRef<(files: File[]) => void>(() => {});
+  importFilesRef.current = importFiles;
+  useEffect(() => receiveExternalImports((files) => importFilesRef.current(files)), []);
 
   useEffect(() => {
     for (const job of jobs) {

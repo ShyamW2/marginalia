@@ -3,6 +3,7 @@ import type { Notepad as NotepadData, PublishResult } from "@marginalia/shared";
 import { Button } from "../controls/Button.js";
 import { NOTEPAD_PAPER_HEIGHT, raisedPlaneTransform } from "./deskDepthMath.js";
 import styles from "./Notepad.module.css";
+import { useHostCapabilities } from "../app/hostCapabilities.js";
 
 const AUTOSAVE_DELAY_MS = 800;
 
@@ -96,6 +97,7 @@ function useRaisedPad(anchorRef: RefObject<HTMLElement>, padRef: RefObject<HTMLE
  * concept-linked, no-op when unchanged (core/src/notepad/store.ts).
  */
 export function Notepad({ onToast, show3D = false, anchorRef, bindingRef, textareaRef }: NotepadProps) {
+  const host = useHostCapabilities();
   const ownAnchorRef = useRef<HTMLDivElement>(null);
   const ownBindingRef = useRef<HTMLDivElement>(null);
   const ownTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -177,15 +179,17 @@ export function Notepad({ onToast, show3D = false, anchorRef, bindingRef, textar
           <span className={styles.status}>
             {saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved" : ""}
           </span>
-          <Button
-            variant="outline"
-            size="sm"
-            className={styles.publishButton}
-            disabled={publishing || !dirty}
-            onClick={handlePublish}
-          >
-            {publishing ? "Publishing…" : "Publish"}
-          </Button>
+          {host?.vault && (
+            <Button
+              variant="outline"
+              size="sm"
+              className={styles.publishButton}
+              disabled={publishing || !dirty}
+              onClick={handlePublish}
+            >
+              {publishing ? "Publishing…" : "Publish"}
+            </Button>
+          )}
         </div>
         {/* The header band between the tape and the first rule. */}
         <div className={styles.band} aria-hidden="true" />

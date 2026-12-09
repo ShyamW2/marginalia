@@ -9,6 +9,7 @@
     "dev": "vite",
     "test": "vitest run",
     "sync": "pnpm build && cap sync ios",
+    "sim": "pnpm sync && xcodebuild -project native/App/App.xcodeproj -scheme App -destination \"platform=iOS Simulator,name=iPad Air 11-inch (M4)\" -derivedDataPath native/DerivedData build",
     "open": "cap open ios"
   },
   "dependencies": {
