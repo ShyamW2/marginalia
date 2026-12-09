@@ -2986,9 +2986,11 @@ export function ReaderView({
               ? parseSerializedLocator(position.location)
               : undefined;
 
-        if (displayLocator) {
-          await activeRenderer.goTo(displayLocator);
-        }
+        // A book never opened before has no position: show its start. M40 §A
+        // dropped this when `display(target ?? position ?? undefined)` became
+        // a `goTo` that ran only with a target, and a never-read EPUB opened
+        // to a blank page (NOTES.md "M51", found-and-not-fixed 1; M53).
+        await activeRenderer.goTo(displayLocator ?? { sectionIndex: 0, offset: 0, length: 0 });
         if (cancelled) return;
         setStatus("ready");
         onReady?.();

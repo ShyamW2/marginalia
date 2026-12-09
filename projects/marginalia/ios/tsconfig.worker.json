@@ -1,0 +1,15 @@
+{
+  // The Worker that runs core: WebWorker globals, and no DOM, so a stray
+  // `document` or `window` fails here rather than on the iPad.
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "WebWorker", "WebWorker.AsyncIterable"],
+    "types": [],
+    "customConditions": ["marginalia-source"],
+    "noEmit": true
+  },
+  "include": ["src/worker", "src/shared"],
+  "exclude": ["src/**/*.test.ts"]
+}

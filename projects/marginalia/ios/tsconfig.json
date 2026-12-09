@@ -1,0 +1,15 @@
+{
+  // The page: DOM globals. The Worker has its own (tsconfig.worker.json).
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "lib": ["ES2022", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
+    "types": ["vite/client"],
+    "customConditions": ["marginalia-source"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "include": ["src/main", "src/shared", "../web/src/reader/marks-pane.d.ts"]
+}

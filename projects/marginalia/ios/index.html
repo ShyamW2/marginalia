@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- The same document web/index.html is, minus the web manifest (an
+         installed app has no Home Screen to add itself to). viewport-fit=cover
+         keeps M31 §0c's safe-area env() vars. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Marginalia</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- boot.ts installs the /api transport, then loads web/src/main.tsx. -->
+    <script type="module" src="/src/main/boot.ts"></script>
+  </body>
+</html>
