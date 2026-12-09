@@ -70,3 +70,45 @@ loop), and record each line as yes/no in NOTES.md "M53 Verify".
 held from a moment ago, for example right after the app is killed while something is being written.
 If you ever see "Your library is busy", record how long it lasted. It must open by itself, and
 it must never show an empty Desk instead.
+
+## The M54 run: the installed app, not Safari
+
+Build with `pnpm sync` and run from Xcode as for M53. Each step names what it re-runs. Record
+the answers in NOTES.md "M54".
+
+1. **The edit menu (new in M54).** Long-press a word in an EPUB. Only the pill appears: no
+   Copy / Look Up / Translate bar. The selection handles are still there and drag. Repeat on
+   the first line and on the last line of a page: the pill sits **above** the selection,
+   and below only when the selection is at the very top. Then repeat in a PDF's native view.
+2. **The menu survives where it belongs.** In *Settings → LLM*, long-press inside the API key
+   field: the menu with **Paste** appears. Do the same in a note's text box. Then select book
+   text again: the menu is gone again. With a hardware keyboard, ⌘C on a selection still
+   copies. The iPad's menu bar (hold ⌘, or swipe down from the top with a keyboard attached)
+   still lists its items.
+3. **M31's touch list, in the app:** a one-finger horizontal drag turns exactly one page, even
+   across a paragraph. A tap never turns. Dragging a selection handle never turns. A pinch
+   resizes the text and never scales the page.
+4. **The page snapshot (M50's 4.62%).** With a book open, attach Safari's Web Inspector to the
+   app and run `await __marginaliaSnapshotProbe()` in the console. Record the JSON. If
+   `transparentPct` is 0 (or ~0), that M54 item closes. Do it once in single-page mode and
+   once in a spread. By eye: a curl, a slide and a book opening show no band, gap or black.
+5. **Safe areas.** In portrait and landscape, and with Stage Manager or Split View if you use
+   them: the reader's foot (the strip) and the nav pebble clear the home indicator and the
+   status bar. Nothing hides under the camera edge. A downward swipe never reloads.
+6. **The keyboard.** Open Ask and type a question: the composer stays above the on-screen
+   keyboard, and the page doesn't jump or stay shifted after the keyboard closes. Same for the
+   annotation editor and Settings fields. Then attach a hardware keyboard and repeat.
+7. **The floors.** *Settings → Accessibility → Motion → Reduce Motion* on: page turns become
+   the slide or dip, the Desk is still, and the book opening doesn't fly. Turn it off again.
+   For lost WebGL, run `document.querySelector("canvas").getContext("webgl2").getExtension("WEBGL_lose_context").loseContext()`
+   in the Web Inspector console on the Desk: the Desk falls back to its designed state, and
+   the list view (Tab) still works.
+8. **WebGL memory over a long session.** Web Inspector → Timelines → Memory, ~10 minutes:
+   Desk ↔ book a dozen times, curls, the shelf, a second and third book. Record the peak and
+   whether it plateaus. M50 saw 751 MB peak over 80 s, still creeping. A WebContent reload
+   (the inspector detaches, the app flashes) is a failure.
+9. **Hidden states look designed.** Settings' LLM tab without Claude or CLI tiles, the Desk
+   without a turntable, a book card without Listen, the reader strip without audio. Record any
+   gap, orphaned divider or empty row where a hidden control used to be.
+10. **Carried from M53:** step 7 of the M53 run (publish to a picked vault folder), then
+    force-quit and publish again without re-picking.

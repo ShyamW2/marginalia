@@ -3938,17 +3938,27 @@ turn a page. In its scrolling view, page numbers show and the percentage advance
       `buildMenu(with:)`. The selection handles stay. `web/` hides B2's coexistence placement
       through a host capability, never a platform check (IPAD.md §3.4). Confirm the menu
       stays empty for a selection inside epub.js's sandboxed section iframe.
+      _Built 2026-12-10: `MarginaliaWebView` (CapacitorView.swift) empties the **context**
+      menu only (the iPad's menu bar is built through the same method), and keeps it in an
+      editable field so Paste survives (`ios/src/main/editMenu.ts` reports focus).
+      `HostCapabilities.editMenu` replaces `HOST_SHOWS_EDIT_MENU`. Simulator build passes;
+      the device check is RUNBOOK M54 steps 1–2._
 - [ ] The page snapshot's transparent pixels (M50: 4.62%, `WKWebView` only). M50.5 A4 saw no
       hole in Safari after B5b (the root `<svg>` fix), which may have been the cause. Re-run M50's
       automated check inside the app: if it is now ~0%, close this.
-- [ ] Nothing may detect the iPad from the user agent: `WKWebView` reports a desktop Mac
-      (`Macintosh; Intel Mac OS X 10_15_7`).
+      _2026-12-10: the check is installed in the app as `__marginaliaSnapshotProbe()`
+      (`ios/src/main/snapshotProbe.ts`), run from Web Inspector: RUNBOOK M54 step 4._
+- [x] Nothing may detect the iPad from the user agent: `WKWebView` reports a desktop Mac
+      (`Macintosh; Intel Mac OS X 10_15_7`). _Audited 2026-12-10: no `userAgent`,
+      `navigator.platform` or `maxTouchPoints` read anywhere in `web/src`._
 - [ ] Carried from M53: publish to a picked vault folder on the device (RUNBOOK step 7),
       and confirm the bookmark survives a force-quit.
 
 - [ ] **Verify:** run the acceptance below for real, on the app or device it names.
 
 _Acceptance: M31's on-device acceptance list re-run inside the app, plus the two floors._
+
+_The device run is `ios/RUNBOOK.md` "The M54 run"._
 
 ### M55 — iPad I6: Sync (Mac and iOS; paid Developer account required)
 

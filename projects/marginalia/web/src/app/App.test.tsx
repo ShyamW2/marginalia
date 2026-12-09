@@ -112,14 +112,17 @@ describe("App", () => {
         <App />
       </MemoryRouter>,
     );
-    expect(await screen.findByRole("dialog", { name: dialogName })).toBeTruthy();
+    // The first test to open the Scan pays for its chunk's cold import, which
+    // under the full concurrent `pnpm -r test` run outlasted findBy's default
+    // 1s (still on the route's Suspense fallback; seen twice, 2026-12-10).
+    expect(await screen.findByRole("dialog", { name: dialogName }, { timeout: 5000 })).toBeTruthy();
     // `ReaderPage` (the room underneath) and the overlay are separate
     // code-split chunks — waiting for the dialog alone doesn't guarantee the
     // reader has also finished mounting (and registering its own shortcut
     // scope) by the time the key is pressed. "Back to library" only ever
     // comes from `ReaderPage`'s own not-found branch, so it's the signal
     // that the room underneath is really there too.
-    await screen.findByText("Back to library");
+    await screen.findByText("Back to library", undefined, { timeout: 5000 });
 
     fireEvent.keyDown(window, { key });
 

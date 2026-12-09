@@ -90,6 +90,12 @@ export interface PlatformCapabilities {
   /** The vault is a folder the reader picks (iOS: a security-scoped bookmark,
    * through `/api/vault/folder`), not a path typed into Settings. */
   vaultPicker: boolean;
+  /** The platform's own text edit menu (Copy, Look Up…) appears over a touch
+   * selection, so the selection pill takes the other side of it (M50.5 B2).
+   * True wherever web content cannot suppress it, which includes a desktop host
+   * read from iPad Safari; false in the iOS app, which suppresses it natively
+   * (M54, decisions.md 2026-12-08 "M50.5 §A"). */
+  editMenu: boolean;
 }
 
 export interface Platform {

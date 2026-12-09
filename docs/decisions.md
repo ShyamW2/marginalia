@@ -6457,3 +6457,19 @@ them. Each item below translates a subjective note into a buildable rule.
 - SQLite sidecar is source of truth; Obsidian vault is a one-way compiled projection.
 - Vault gets distilled concept notes, not raw transcripts.
 - Whole-resource context by default, with provider-side caching where available.
+
+## 2026-12-10 (M54) — the edit menu is suppressed over reading text, kept in fields
+
+- **Refines 2026-12-08 (M50.5 §A).** That entry said the app empties iOS's edit menu. Taken
+  literally, that removes **Paste** from every text field, and on the iPad an API key is
+  pasted, not typed. So `MarginaliaWebView` empties the menu only while no editable field has
+  focus. The page reports focus through a small plugin (`ios/src/main/editMenu.ts`). That is
+  host code, so `web/` still sees only `HostCapabilities.editMenu` (IPAD.md §3.4).
+- **Only the context menu.** iPadOS builds the app's menu bar through the same
+  `buildMenu(with:)`, so the override checks `builder.system == .context`. Without that check
+  it would also empty the menu bar.
+- **Root replaced, not a deny-list.** The root's children are replaced wholesale, because
+  every iOS release adds items (Writing Tools, …). `canPerformAction` is not overridden, so
+  ⌘C on a hardware keyboard still copies. That softens the 2026-12-08 cost ("the app loses
+  Copy") for keyboard users. The Copy action on the pill is still unscheduled.
+

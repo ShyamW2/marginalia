@@ -11418,3 +11418,31 @@ to a picked vault folder (RUNBOOK step 7) was not reported. It moves to M54's de
   22) and every package typechecks. One web test, `App.test.tsx` "`q` closes the Scan it
   opened" (M22.6), failed once under the full parallel `pnpm test` and passed 3/3 alone.
   It is a timing flake under load, not an M53 regression. Watch for it.
+
+## M54 — the `WKWebView` pass — 2026-12-10
+
+**Built here (simulator build passes; nothing below has been driven on the device):**
+- The edit-menu suppression and its focus exception (decisions.md 2026-12-10 "M54").
+  `HostCapabilities.editMenu` (desktop `true`: a desktop host read from iPad Safari still
+  shows the menu; iOS `false`) replaces `askPillPlacement.ts`'s `HOST_SHOWS_EDIT_MENU`.
+  ⚠️ *Unverified premise:* that an empty root keeps the edit menu from presenting at all,
+  rather than showing an empty bubble, and that WebKit routes a selection inside epub.js's
+  sandboxed section iframe through the same `WKWebView.buildMenu`. RUNBOOK M54 step 1 checks
+  both. If an empty bubble appears, the fallback is to also return `false` from
+  `canPerformAction` for the standard edit actions while not editing.
+- The snapshot check from M50, installed in the app as `__marginaliaSnapshotProbe()`. It runs
+  the real `capturePageSnapshot` on the open book, so it measures the reader rather than the
+  spike's rendition.
+- UA audit: nothing in `web/src` reads `userAgent`, `navigator.platform` or `maxTouchPoints`.
+- Safe areas: `viewport-fit=cover` plus `contentInset: never`, and the reader strip and
+  NavCluster pad with `env(safe-area-inset-*)` (M31 §0c). Correct by reading, still unchecked
+  in the app (RUNBOOK M54 step 5).
+
+- The `App.test.tsx` flake noted at M53's close failed a second time under the full
+  concurrent run. Its cause: the Scan route was still on its Suspense fallback when
+  `findByRole`'s 1 s ran out (a cold chunk import under load). The two first waits on
+  code-split chunks now allow 5 s. All suites pass: core 494 ×2, server 181, web 770, ios 31.
+
+**Left for the device:** RUNBOOK M54 steps 1–10, covering the keyboard, the floors, WebGL
+memory, the hidden states and the vault publish carried from M53.
+

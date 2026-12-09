@@ -477,6 +477,11 @@ export function ReaderView({
 }: ReaderViewProps) {
   // IPAD.md §3.4: what this host lacks is hidden, never shown and failed.
   const host = useHostCapabilities();
+  // Read inside the renderer's "selected" listener, which is bound once per
+  // open. Until the capabilities answer, assume the menu shows: the pill then
+  // sits where it was before M54, never under a menu.
+  const hostEditMenuRef = useRef(true);
+  hostEditMenuRef.current = host?.editMenu ?? true;
   const openSettingsToLLM = useOpenSettings("llm");
   const reducedMotion = useReducedMotion();
   // M24.7 §C, redone 2026-08-24: the strip's own row-count switch, and the
@@ -2656,6 +2661,7 @@ export function ReaderView({
             rect.top,
             rect.bottom,
             document.documentElement.clientHeight,
+            hostEditMenuRef.current,
           );
           setPendingSelection({
             // PdfRenderer's "selected" event has no cfi at all (native
