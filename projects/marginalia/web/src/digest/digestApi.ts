@@ -2,7 +2,7 @@ import type { ChapterAnchorResult, ChapterQuestion, ThematicStatus } from "@marg
 
 /** `?reveal=0,3,5` — spine indices explicitly revealed this session, same
  * client-tracked (never persisted) shape the server's `parseRevealedIndices`
- * (routes/digest.ts) expects. */
+ * (api/digest.ts) expects. */
 export function revealParams(revealed: Set<number>): URLSearchParams {
   const params = new URLSearchParams();
   if (revealed.size > 0) params.set("reveal", [...revealed].join(","));

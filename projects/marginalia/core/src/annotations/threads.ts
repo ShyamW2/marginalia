@@ -291,7 +291,7 @@ export function createMessage(
     contextMasked: transparency.contextMasked ?? null,
     createdAt: new Date().toISOString(),
     // The usage row (if any) is linked to this message's id only after
-    // this call returns (see routes/threads.ts's linkUsageToMessage) — a
+    // this call returns (see api/threads.ts's linkUsageToMessage) — a
     // freshly-created message never has provenance yet by construction.
     provenance: null,
   };

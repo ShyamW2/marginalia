@@ -6,7 +6,7 @@
 // built with `import { z } from "zod/v4"`.
 import type { z } from "zod/v4";
 import type { Db } from "../platform/db.js";
-import type { ProviderRole } from "@marginalia/shared";
+import type { ProviderProfile, ProviderRole } from "@marginalia/shared";
 import { getRoleMaxResponseTokens, getRoleProfileRaw } from "../settings/providers.js";
 import { getHost } from "../platform/host.js";
 import { OpenAICompatProvider } from "./openaiCompat.js";
@@ -120,6 +120,32 @@ export interface LLMProvider {
 }
 
 /**
+ * The provider a profile describes, unwrapped, or null if the profile is
+ * incomplete or this host has no such provider. `openai-compatible` is core's
+ * own; everything else exists only where the host registered it (IPAD.md §4).
+ * Callers that answer a reader's question want `getProvider` instead.
+ */
+export function buildProvider(
+  profile: ProviderProfile,
+  maxResponseTokens?: number,
+): { provider: LLMProvider; model: string } | null {
+  if (profile.provider === "openai-compatible") {
+    if (!profile.openaiBaseUrl || !profile.openaiModel) return null;
+    return {
+      provider: new OpenAICompatProvider({
+        baseUrl: profile.openaiBaseUrl,
+        model: profile.openaiModel,
+        apiKey: profile.openaiApiKey,
+        contextTokens: profile.openaiContextTokens,
+        maxResponseTokens,
+      }),
+      model: profile.openaiModel,
+    };
+  }
+  return getHost().providers[profile.provider]?.(profile, maxResponseTokens) ?? null;
+}
+
+/**
  * Returns the provider configured for `role`, or null if that role has no
  * profile assigned yet — the reader must stay usable with no provider set
  * (SPEC: "configure a provider" nudge instead of erroring).
@@ -154,30 +180,8 @@ export function getProvider(
   // caller whose output goes straight to the reader must not use this.
   const maxResponseTokens =
     maxResponseTokensOverride ?? getRoleMaxResponseTokens(db, role);
-  // Hoisted below into a plain const — a nested `function` declaration
-  // capturing `profile` directly loses TS's null-narrowing on it (TS can't
-  // prove the closure only runs after the `if (!profile)` guard above).
-  const profileId = profile.id;
-
-  function wrap(provider: LLMProvider, model: string): LLMProvider {
-    return withUsageLedger(provider, db, model, operation, role, resourceId, profileId, onUsageLogged);
-  }
-
-  if (profile.provider === "openai-compatible") {
-    if (!profile.openaiBaseUrl || !profile.openaiModel) return null;
-    return wrap(
-      new OpenAICompatProvider({
-        baseUrl: profile.openaiBaseUrl,
-        model: profile.openaiModel,
-        apiKey: profile.openaiApiKey,
-        contextTokens: profile.openaiContextTokens,
-        maxResponseTokens,
-      }),
-      profile.openaiModel,
-    );
-  }
-
-  // Everything else exists only where the host registered it (IPAD.md §4).
-  const built = getHost().providers[profile.provider]?.(profile, maxResponseTokens);
-  return built ? wrap(built.provider, built.model) : null;
+  const built = buildProvider(profile, maxResponseTokens);
+  return built
+    ? withUsageLedger(built.provider, db, built.model, operation, role, resourceId, profile.id, onUsageLogged)
+    : null;
 }

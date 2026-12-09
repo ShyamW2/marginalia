@@ -18,6 +18,12 @@ export function hashPdfBuffer(buffer: Uint8Array): string {
   return sha256Hex(buffer, `:${EXTRACTOR_VERSION}`);
 }
 
+/** `hashPdfBuffer` for a file already stored, so an upload can be identified
+ * before anything reads it into memory. */
+export function hashPdfFile(location: string): Promise<string> {
+  return getHost().hash.sha256FileHex(location, `:${EXTRACTOR_VERSION}`);
+}
+
 /** Exported so `deleteResource` (store.ts) can clean up this file without
  * duplicating the naming convention. */
 export function reflowEpubPath(id: string): string {

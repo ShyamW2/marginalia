@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { createRouter, json, empty } from "@marginalia/core/api/http.js";
 import { ProviderAuthProviderSchema } from "@marginalia/shared";
 import {
   cancelAuthFlow,
@@ -9,56 +9,53 @@ import {
   startAuthFlow,
 } from "../llm/authFlows.js";
 
-export const providerAuthRouter: Router = Router();
+export const providerAuthRouter = createRouter("/api/provider-auth");
 
-function parseProvider(req: { params: { provider: string } }, res: { status: (n: number) => { json: (b: unknown) => void } }) {
-  const parsed = ProviderAuthProviderSchema.safeParse(req.params.provider);
-  if (!parsed.success) {
-    res.status(400).json({ error: "invalid_provider" });
-    return null;
-  }
-  return parsed.data;
+function parseProvider(params: Record<string, string>) {
+  const parsed = ProviderAuthProviderSchema.safeParse(params.provider);
+  return parsed.success ? parsed.data : null;
 }
 
-providerAuthRouter.get("/:provider/status", async (req, res) => {
-  const provider = parseProvider(req, res);
-  if (!provider) return;
-  res.json(await checkAuthStatus(provider));
+const invalidProvider = () => json({ error: "invalid_provider" }, 400);
+
+providerAuthRouter.get("/:provider/status", async (_request, { params }) => {
+  const provider = parseProvider(params);
+  if (!provider) return invalidProvider();
+  return json(await checkAuthStatus(provider));
 });
 
 /** Read-only machine diagnostics behind the Settings setup guide — where the
  * CLI is, or where we looked for it. Never returns credentials. */
-providerAuthRouter.get("/:provider/diagnostics", async (req, res) => {
-  const provider = parseProvider(req, res);
-  if (!provider) return;
-  res.json(await describeCli(provider));
+providerAuthRouter.get("/:provider/diagnostics", async (_request, { params }) => {
+  const provider = parseProvider(params);
+  if (!provider) return invalidProvider();
+  return json(await describeCli(provider));
 });
 
-providerAuthRouter.post("/:provider/login", (req, res) => {
-  const provider = parseProvider(req, res);
-  if (!provider) return;
-  res.status(201).json(startAuthFlow(provider));
+providerAuthRouter.post("/:provider/login", (_request, { params }) => {
+  const provider = parseProvider(params);
+  if (!provider) return invalidProvider();
+  return json(startAuthFlow(provider), 201);
 });
 
-providerAuthRouter.get("/:provider/login/:flowId", (req, res) => {
-  if (!parseProvider(req, res)) return;
-  const flow = getAuthFlow(req.params.flowId);
+providerAuthRouter.get("/:provider/login/:flowId", (_request, { params }) => {
+  if (!parseProvider(params)) return invalidProvider();
+  const flow = getAuthFlow(params.flowId);
   if (!flow) {
-    res.status(404).json({ error: "flow_not_found" });
-    return;
+    return json({ error: "flow_not_found" }, 404);
   }
-  res.json(flow);
+  return json(flow);
 });
 
-providerAuthRouter.delete("/:provider/login/:flowId", (req, res) => {
-  if (!parseProvider(req, res)) return;
-  cancelAuthFlow(req.params.flowId);
-  res.status(204).end();
+providerAuthRouter.delete("/:provider/login/:flowId", (_request, { params }) => {
+  if (!parseProvider(params)) return invalidProvider();
+  cancelAuthFlow(params.flowId);
+  return empty(204);
 });
 
-providerAuthRouter.post("/:provider/logout", async (req, res) => {
-  const provider = parseProvider(req, res);
-  if (!provider) return;
+providerAuthRouter.post("/:provider/logout", async (_request, { params }) => {
+  const provider = parseProvider(params);
+  if (!provider) return invalidProvider();
   await logout(provider);
-  res.status(204).end();
+  return empty(204);
 });

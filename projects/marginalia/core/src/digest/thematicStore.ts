@@ -44,7 +44,7 @@ export function putBrief(db: Db, resourceId: string, text: string): ResourceBrie
 export interface ThematicQuestion {
   text: string;
   /** Verbatim excerpt from the chapter the question is about — decision 11:
-   * the model returns text, code locates it (see routes/digest.ts's
+   * the model returns text, code locates it (see api/digest.ts's
    * chapter-anchor endpoint). */
   quote: string;
   /** M35 §C2: names the theme (by `ThematicTheme.name`) this question is

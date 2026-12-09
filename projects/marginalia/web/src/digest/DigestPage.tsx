@@ -521,7 +521,7 @@ export function DigestPage({ resourceId: id }: DigestPageProps) {
 
   /**
    * M35 §F2: "same jump path as E6" — the reader's find bar, with the
-   * server-located exact substring (`routes/digest.ts`'s `buildThematicStatus`
+   * server-located exact substring (`api/digest.ts`'s `buildThematicStatus`
    * already normalizes each theme's quotes the same way `themeZones.ts` does
    * for the Scan), never the chapter-anchor route: a theme's evidence quote
    * isn't a highlight and this click shouldn't create one.

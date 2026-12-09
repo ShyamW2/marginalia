@@ -1,18 +1,17 @@
-import { Router, type Request, type Response } from "express";
-import type { Db } from "@marginalia/core/platform/db.js";
+import { createRouter, json, readJson, eventStream } from "./http.js";
+import type { Db } from "../platform/db.js";
 import {
   AddThreadAnchorBodySchema,
   CreateThreadBodySchema,
   CreateThreadMessageBodySchema,
 } from "@marginalia/shared";
 import type { ContextLadderDepth, ContextUsage, Highlight, Resource } from "@marginalia/shared";
-import { getDb } from "../db.js";
-import { getHighlightById, listHighlightsForThread } from "@marginalia/core/annotations/highlights.js";
+import { getHighlightById, listHighlightsForThread } from "../annotations/highlights.js";
 import {
   getReadingPosition,
   getResourceById,
   getResourceTextSections,
-} from "@marginalia/core/library/store.js";
+} from "../library/store.js";
 import {
   addThreadAnchor,
   createMessage,
@@ -21,18 +20,18 @@ import {
   getThreadById,
   getThreadWithMessages,
   listMessagesForThread,
-} from "@marginalia/core/annotations/threads.js";
-import { getProvider, LLMError, type ContextBlock, type LLMErrorCode, type LLMProvider } from "@marginalia/core/llm/provider.js";
-import { buildContext, buildDigestContext, buildOffContext, WINDOWED_CONTEXT_NOTE } from "@marginalia/core/llm/context.js";
-import { buildMessageProvenance, computeContextUsage, linkUsageToMessage, type UsageLedgerRow } from "@marginalia/core/llm/usage.js";
-import { getBookDigest } from "@marginalia/core/digest/store.js";
-import { resolveContextLadderDepth } from "@marginalia/core/digest/ladder.js";
-import { getBrief, hashBrief } from "@marginalia/core/digest/thematicStore.js";
-import { getLookahead } from "@marginalia/core/digest/lookahead.js";
-import { isChapterVisible, visibleChapterDigests, visibleThematicDigests } from "@marginalia/core/digest/visibility.js";
-import { selectThematicChapters } from "@marginalia/core/digest/thematicSelection.js";
+} from "../annotations/threads.js";
+import { getProvider, LLMError, type ContextBlock, type LLMErrorCode, type LLMProvider } from "../llm/provider.js";
+import { buildContext, buildDigestContext, buildOffContext, WINDOWED_CONTEXT_NOTE } from "../llm/context.js";
+import { buildMessageProvenance, computeContextUsage, linkUsageToMessage, type UsageLedgerRow } from "../llm/usage.js";
+import { getBookDigest } from "../digest/store.js";
+import { resolveContextLadderDepth } from "../digest/ladder.js";
+import { getBrief, hashBrief } from "../digest/thematicStore.js";
+import { getLookahead } from "../digest/lookahead.js";
+import { isChapterVisible, visibleChapterDigests, visibleThematicDigests } from "../digest/visibility.js";
+import { selectThematicChapters } from "../digest/thematicSelection.js";
 
-export const threadsRouter: Router = Router();
+export const threadsRouter = createRouter("/api/threads");
 
 const DIGEST_CHAPTER_UNCOVERED_NOTE =
   "This passage's chapter hasn't been digested yet — this answer is grounded " +
@@ -221,9 +220,8 @@ function persistExchange(
  * `data: {"error": "..."}` on failure — never both. Aborts the provider
  * call on client disconnect; a partial answer is never persisted.
  */
-async function streamThreadReply(
-  req: Request,
-  res: Response,
+function streamThreadReply(
+  db: Db,
   threadId: string,
   provider: LLMProvider,
   instructions: string,
@@ -243,102 +241,77 @@ async function streamThreadReply(
    * M22.5 H2 source for the answer's provenance byline. */
   usageRowRef: { current: UsageLedgerRow | null },
   contextWindowTokens: number,
-): Promise<void> {
-  res.status(200);
-  res.setHeader("Content-Type", "text/event-stream");
-  res.setHeader("Cache-Control", "no-cache");
-  res.setHeader("Connection", "keep-alive");
-  res.flushHeaders();
-  res.on("error", () => {
-    // client-side socket errors after disconnect are expected — nothing to do
+): Response {
+  return eventStream(async (sink) => {
+    let fullText = "";
+    try {
+      for await (const chunk of provider.stream({
+        instructions,
+        bookContext,
+        messages,
+        // M34 §A6: the query role's cache breakpoints live an hour, not the
+        // 5-minute default — a reader who reads for a while before asking
+        // should still land on a warm cache. Ignored by every non-Anthropic
+        // provider and by any block that isn't itself marked `cache`.
+        cacheTtl: "1h",
+        signal: sink.signal,
+      })) {
+        if (sink.signal.aborted) break;
+        fullText += chunk.text;
+        sink.write(`data: ${JSON.stringify({ text: chunk.text })}\n\n`);
+      }
+      if (!sink.signal.aborted) {
+        const assistantMessage = persistExchange(db, threadId, userContent, fullText, transparency);
+        // M22.5 H2: the usage row is logged (inside provider.stream()'s own
+        // finally) before the message exists to link it to — link it now,
+        // the first moment both ids are known.
+        if (usageRowRef.current) linkUsageToMessage(db, usageRowRef.current.id, assistantMessage.id);
+        const contextUsage: ContextUsage | null = usageRowRef.current
+          ? computeContextUsage(usageRowRef.current, contextWindowTokens)
+          : null;
+        sink.write(
+          `data: ${JSON.stringify({
+            done: true,
+            messageId: assistantMessage.id,
+            threadId,
+            contextNote: transparency.contextNote,
+            contextUsage,
+            contextDepth: transparency.contextDepth,
+            contextChapters: transparency.contextChapters,
+            contextThematicChapters: transparency.contextThematicChapters,
+            contextMasked: transparency.contextMasked,
+            provenance: buildMessageProvenance(db, usageRowRef.current),
+          })}\n\n`,
+        );
+      }
+    } catch (err) {
+      if (!sink.signal.aborted) {
+        // eslint-disable-next-line no-console
+        console.error("[threads] provider error:", err);
+        const message =
+          err instanceof LLMError ? ERROR_MESSAGES[err.code] : ERROR_MESSAGES.unknown;
+        sink.write(`data: ${JSON.stringify({ error: message })}\n\n`);
+      }
+    } finally {
+      sink.close();
+    }
   });
-
-  const db = getDb();
-  const controller = new AbortController();
-  let disconnected = false;
-  // `req.on("close")` fires once the *request* body has been fully read —
-  // which happens right after body-parsing, long before we're done writing
-  // the response — so it's useless as a disconnect signal here. The
-  // response's own "close" only fires when its underlying connection ends;
-  // guard against our own res.end() (a clean finish) looking like one.
-  res.on("close", () => {
-    if (res.writableEnded) return;
-    disconnected = true;
-    controller.abort();
-  });
-
-  let fullText = "";
-  try {
-    for await (const chunk of provider.stream({
-      instructions,
-      bookContext,
-      messages,
-      // M34 §A6: the query role's cache breakpoints live an hour, not the
-      // 5-minute default — a reader who reads for a while before asking
-      // should still land on a warm cache. Ignored by every non-Anthropic
-      // provider and by any block that isn't itself marked `cache`.
-      cacheTtl: "1h",
-      signal: controller.signal,
-    })) {
-      if (disconnected) break;
-      fullText += chunk.text;
-      res.write(`data: ${JSON.stringify({ text: chunk.text })}\n\n`);
-    }
-    if (!disconnected) {
-      const assistantMessage = persistExchange(db, threadId, userContent, fullText, transparency);
-      // M22.5 H2: the usage row is logged (inside provider.stream()'s own
-      // finally) before the message exists to link it to — link it now,
-      // the first moment both ids are known.
-      if (usageRowRef.current) linkUsageToMessage(db, usageRowRef.current.id, assistantMessage.id);
-      const contextUsage: ContextUsage | null = usageRowRef.current
-        ? computeContextUsage(usageRowRef.current, contextWindowTokens)
-        : null;
-      res.write(
-        `data: ${JSON.stringify({
-          done: true,
-          messageId: assistantMessage.id,
-          threadId,
-          contextNote: transparency.contextNote,
-          contextUsage,
-          contextDepth: transparency.contextDepth,
-          contextChapters: transparency.contextChapters,
-          contextThematicChapters: transparency.contextThematicChapters,
-          contextMasked: transparency.contextMasked,
-          provenance: buildMessageProvenance(db, usageRowRef.current),
-        })}\n\n`,
-      );
-    }
-  } catch (err) {
-    if (!disconnected) {
-      // eslint-disable-next-line no-console
-      console.error("[threads] provider error:", err);
-      const message =
-        err instanceof LLMError ? ERROR_MESSAGES[err.code] : ERROR_MESSAGES.unknown;
-      res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
-    }
-  } finally {
-    if (!disconnected) res.end();
-  }
 }
 
-threadsRouter.post("/", async (req, res) => {
-  const parsed = CreateThreadBodySchema.safeParse(req.body);
+threadsRouter.post("/", async (request, { db }) => {
+  const parsed = CreateThreadBodySchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    res.status(400).json({ error: "invalid_body" });
-    return;
+    return json({ error: "invalid_body" }, 400);
   }
   const { highlightId, question } = parsed.data;
 
-  const db = getDb();
   const highlight = getHighlightById(db, highlightId);
   if (!highlight) {
-    res.status(404).json({ error: "highlight_not_found" });
-    return;
+    return json({ error: "highlight_not_found" }, 404);
   }
   const resource = getResourceById(db, highlight.resourceId);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
 
   const usageRowRef: { current: UsageLedgerRow | null } = {
@@ -348,8 +321,7 @@ threadsRouter.post("/", async (req, res) => {
     usageRowRef.current = row;
   });
   if (!provider) {
-    res.status(400).json({ error: "provider_unconfigured" });
-    return;
+    return json({ error: "provider_unconfigured" }, 400);
   }
 
   const thread = getOrCreateThread(db, highlightId);
@@ -375,9 +347,8 @@ threadsRouter.post("/", async (req, res) => {
     { role: "user" as const, content: userContent },
   ];
 
-  await streamThreadReply(
-    req,
-    res,
+  return streamThreadReply(
+    db,
     thread.id,
     provider,
     instructions,
@@ -390,29 +361,24 @@ threadsRouter.post("/", async (req, res) => {
   );
 });
 
-threadsRouter.post("/:id/messages", async (req, res) => {
-  const parsed = CreateThreadMessageBodySchema.safeParse(req.body);
+threadsRouter.post("/:id/messages", async (request, { db, params }) => {
+  const parsed = CreateThreadMessageBodySchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    res.status(400).json({ error: "invalid_body" });
-    return;
+    return json({ error: "invalid_body" }, 400);
   }
   const { question } = parsed.data;
 
-  const db = getDb();
-  const thread = getThreadById(db, req.params.id);
+  const thread = getThreadById(db, params.id);
   if (!thread) {
-    res.status(404).json({ error: "not_found" });
-    return;
+    return json({ error: "not_found" }, 404);
   }
   const highlight = getHighlightById(db, thread.highlightId);
   if (!highlight) {
-    res.status(404).json({ error: "highlight_not_found" });
-    return;
+    return json({ error: "highlight_not_found" }, 404);
   }
   const resource = getResourceById(db, highlight.resourceId);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
 
   const usageRowRef: { current: UsageLedgerRow | null } = {
@@ -422,8 +388,7 @@ threadsRouter.post("/:id/messages", async (req, res) => {
     usageRowRef.current = row;
   });
   if (!provider) {
-    res.status(400).json({ error: "provider_unconfigured" });
-    return;
+    return json({ error: "provider_unconfigured" }, 400);
   }
 
   const priorMessages = listMessagesForThread(db, thread.id);
@@ -442,9 +407,8 @@ threadsRouter.post("/:id/messages", async (req, res) => {
     { role: "user" as const, content: question },
   ];
 
-  await streamThreadReply(
-    req,
-    res,
+  return streamThreadReply(
+    db,
     thread.id,
     provider,
     instructions,
@@ -457,13 +421,12 @@ threadsRouter.post("/:id/messages", async (req, res) => {
   );
 });
 
-threadsRouter.get("/:id", (req, res) => {
-  const thread = getThreadWithMessages(getDb(), req.params.id);
+threadsRouter.get("/:id", (_request, { db, params }) => {
+  const thread = getThreadWithMessages(db, params.id);
   if (!thread) {
-    res.status(404).json({ error: "not_found" });
-    return;
+    return json({ error: "not_found" }, 404);
   }
-  res.json(thread);
+  return json(thread);
 });
 
 /**
@@ -472,12 +435,10 @@ threadsRouter.get("/:id", (req, res) => {
  * bundled onto every highlight in the resource's own list (which would grow
  * that response for a feature only a multi-anchor thread ever uses).
  */
-threadsRouter.get("/:id/anchors", (req, res) => {
-  const db = getDb();
-  const thread = getThreadById(db, req.params.id);
+threadsRouter.get("/:id/anchors", (_request, { db, params }) => {
+  const thread = getThreadById(db, params.id);
   if (!thread) {
-    res.status(404).json({ error: "not_found" });
-    return;
+    return json({ error: "not_found" }, 404);
   }
   let sources = listHighlightsForThread(db, thread.id);
   // Falls back to the primary alone if thread_anchors somehow has nothing —
@@ -492,7 +453,7 @@ threadsRouter.get("/:id/anchors", (req, res) => {
     exact: h.exact,
     spineIndex: h.spineIndex,
   }));
-  res.json({ anchors });
+  return json({ anchors });
 });
 
 /**
@@ -504,39 +465,32 @@ threadsRouter.get("/:id/anchors", (req, res) => {
  * anchors a *different* one" (409 — refuse rather than silently merging two
  * annotations).
  */
-threadsRouter.post("/:id/anchors", (req, res) => {
-  const db = getDb();
-  const thread = getThreadById(db, req.params.id);
+threadsRouter.post("/:id/anchors", async (request, { db, params }) => {
+  const thread = getThreadById(db, params.id);
   if (!thread) {
-    res.status(404).json({ error: "not_found" });
-    return;
+    return json({ error: "not_found" }, 404);
   }
-  const parsed = AddThreadAnchorBodySchema.safeParse(req.body);
+  const parsed = AddThreadAnchorBodySchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    res.status(400).json({ error: "invalid_body" });
-    return;
+    return json({ error: "invalid_body" }, 400);
   }
   const highlight = getHighlightById(db, parsed.data.highlightId);
   if (!highlight) {
-    res.status(404).json({ error: "highlight_not_found" });
-    return;
+    return json({ error: "highlight_not_found" }, 404);
   }
   const primary = getHighlightById(db, thread.highlightId);
   if (primary && highlight.resourceId !== primary.resourceId) {
-    res.status(400).json({ error: "cross_resource" });
-    return;
+    return json({ error: "cross_resource" }, 400);
   }
 
   const existingThreadId = getAnchoredThreadId(db, highlight.id);
   if (existingThreadId === thread.id) {
-    res.json({ highlightId: highlight.id, threadId: thread.id });
-    return;
+    return json({ highlightId: highlight.id, threadId: thread.id });
   }
   if (existingThreadId !== undefined) {
-    res.status(409).json({ error: "highlight_already_anchored" });
-    return;
+    return json({ error: "highlight_already_anchored" }, 409);
   }
 
   addThreadAnchor(db, thread.id, highlight.id);
-  res.status(201).json({ highlightId: highlight.id, threadId: thread.id });
+  return json({ highlightId: highlight.id, threadId: thread.id }, 201);
 });
