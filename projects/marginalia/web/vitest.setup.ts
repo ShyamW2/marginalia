@@ -42,3 +42,9 @@ if (typeof Range !== "undefined" && !Range.prototype.getClientRects) {
     return this.getClientRects()[0] ?? zeroRect();
   };
 }
+
+// The suite renders the desktop host unless a test says otherwise
+// (hostCapabilities.ts): every gated control present, as before M53.
+import { beforeEach } from "vitest";
+import { DESKTOP_CAPABILITIES, setHostCapabilitiesForTest } from "./src/app/hostCapabilities.js";
+beforeEach(() => setHostCapabilitiesForTest(DESKTOP_CAPABILITIES));

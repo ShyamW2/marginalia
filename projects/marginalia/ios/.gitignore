@@ -1,0 +1,6 @@
+dist/
+public/
+native/App/App/public/
+native/App/CapApp-SPM/symlinks/
+native/DerivedData/
+xcuserdata/

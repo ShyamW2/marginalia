@@ -5,6 +5,7 @@ import { ProviderPickerPopover } from "../settings/ProviderPickerPopover.js";
 import { KeyCapAnchor } from "../shortcuts/KeyCap.js";
 import { SHORTCUT_KEYS } from "../shortcuts/keys.js";
 import styles from "./ReaderActionsCluster.module.css";
+import { useHostCapabilities } from "../app/hostCapabilities.js";
 
 interface ReaderActionsClusterProps {
   onOpenDigest: (event: MouseEvent<HTMLElement>) => void;
@@ -49,6 +50,7 @@ export function ReaderActionsCluster({
   scanButtonRef,
   digestButtonRef,
 }: ReaderActionsClusterProps) {
+  const host = useHostCapabilities();
   return (
     <div className={styles.row}>
       <ActionAnchor label="Digest">
@@ -62,14 +64,16 @@ export function ReaderActionsCluster({
           <IconButton ref={scanButtonRef} icon={<ScanIcon size={16} />} label="Scan" onClick={onOpenScan} />
         </KeyCapAnchor>
       </ActionAnchor>
-      <ActionAnchor label={publishing ? "Publishing…" : "Publish"}>
-        <IconButton
-          icon={<PublishIcon size={16} />}
-          label={publishing ? "Publishing…" : "Publish"}
-          onClick={onPublish}
-          disabled={publishing}
-        />
-      </ActionAnchor>
+      {host?.vault && (
+        <ActionAnchor label={publishing ? "Publishing…" : "Publish"}>
+          <IconButton
+            icon={<PublishIcon size={16} />}
+            label={publishing ? "Publishing…" : "Publish"}
+            onClick={onPublish}
+            disabled={publishing}
+          />
+        </ActionAnchor>
+      )}
     </div>
   );
 }

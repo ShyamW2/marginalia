@@ -8,6 +8,7 @@ import { LLMTab } from "./tabs/LLMTab.js";
 import { UsageDivider } from "./UsageDivider.js";
 import { ScanTab } from "./tabs/ScanTab.js";
 import { AudioTab } from "./tabs/AudioTab.js";
+import { useHostCapabilities } from "../app/hostCapabilities.js";
 import { DeskTab } from "./tabs/DeskTab.js";
 import { AppearanceTab } from "./tabs/AppearanceTab.js";
 import { Button } from "../controls/Button.js";
@@ -64,6 +65,9 @@ export function SettingsPage({ titleId }: SettingsPageProps = {}) {
 
   const [form, setForm] = useState<FormState | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>(requestedTab ?? "reading");
+  // No Audio divider on a host with no audio (IPAD.md §3.4).
+  const host = useHostCapabilities();
+  const tabs = TABS.filter((tab) => tab.id !== "audio" || host?.audio);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement>>>({});
@@ -132,13 +136,13 @@ export function SettingsPage({ titleId }: SettingsPageProps = {}) {
   // (TASKS.md acceptance).
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     let nextIndex: number | null = null;
-    if (event.key === "ArrowRight") nextIndex = (index + 1) % TABS.length;
-    else if (event.key === "ArrowLeft") nextIndex = (index - 1 + TABS.length) % TABS.length;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") nextIndex = (index - 1 + tabs.length) % tabs.length;
     else if (event.key === "Home") nextIndex = 0;
-    else if (event.key === "End") nextIndex = TABS.length - 1;
+    else if (event.key === "End") nextIndex = tabs.length - 1;
     if (nextIndex === null) return;
     event.preventDefault();
-    goToTab(TABS[nextIndex].id, true);
+    goToTab(tabs[nextIndex].id, true);
   }
 
   return (
@@ -147,7 +151,7 @@ export function SettingsPage({ titleId }: SettingsPageProps = {}) {
 
       <div className={styles.binder}>
         <div className={styles.dividers} role="tablist" aria-label="Settings sections" aria-orientation="vertical">
-          {TABS.map((tab, index) => (
+          {tabs.map((tab, index) => (
             <button
               key={tab.id}
               ref={(el) => {
@@ -204,7 +208,7 @@ export function SettingsPage({ titleId }: SettingsPageProps = {}) {
               {activeTab === "llm" && <LLMTab />}
               {activeTab === "usage" && <UsageDivider />}
               {activeTab === "scan" && <ScanTab form={form} update={update} />}
-              {activeTab === "audio" && <AudioTab form={form} update={update} />}
+              {activeTab === "audio" && host?.audio && <AudioTab form={form} update={update} />}
               {activeTab === "desk" && (
                 <DeskTab
                   form={form}

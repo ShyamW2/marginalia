@@ -1079,4 +1079,14 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    // M53 (IPAD.md §4): `chatgpt-signin` names a model and never a key, like
+    // `codex_model` (migration 25). Its own column rather than reusing that
+    // one: a Codex CLI model and a Responses API model slug are different
+    // namespaces, and a profile switched between them should keep both.
+    version: 45,
+    run: (database) => {
+      database.exec(`ALTER TABLE provider_profiles ADD COLUMN chatgpt_model TEXT NOT NULL DEFAULT '';`);
+    },
+  },
 ];

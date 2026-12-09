@@ -146,6 +146,16 @@ feature a host lacks is **hidden**. It is never shown and then failed.
   disagreed on which plans qualify and whether the app must register; this was checked in
   2026-12 and could change. It is a new `LLMProvider` implementation and adds no new call
   sites. Using it on desktop as well is left open (§8).
+  *Re-read 2026-12-09 (M53):* a personal local app fits the self-serve wording, but the only
+  documented native flow is a **pre-registered public client** with a **Universal Link**
+  redirect (an `apple-app-site-association` file on a domain the operator controls), signed
+  in through `ASWebAuthenticationSession`, never the `WKWebView`. Inference is the Responses
+  API, so this is new provider code, not an `openai-compatible` preset. Blocked on the
+  operator; details in NOTES.md "M53".
+  *Built 2026-12-09 (later), without either:* the docs' **local-app** flow registers the
+  install itself (`client_id=dynamic_agent_client`) and requires a loopback redirect, which
+  the app answers by listening on 127.0.0.1 while the system sign-in sheet is open. The
+  refresh token stays in native code. Design and probes: decisions.md 2026-12-09 "M53, later".
 - **`openai-compatible` (existing).** Unchanged. A Gemini AI Studio key works through
   Google's OpenAI-compatible endpoint, and AI Studio has a free tier. ⚠️ Free-tier data may
   be used to improve Google's models. The provider settings must say so beside that preset,

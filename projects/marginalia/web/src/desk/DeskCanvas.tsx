@@ -20,6 +20,7 @@ import {
 } from "./deskBounds.js";
 import { DeskResizeHandle } from "./DeskResizeHandle.js";
 import styles from "./DeskCanvas.module.css";
+import { useHostCapabilities } from "../app/hostCapabilities.js";
 
 const DESK_LAYER_OPTIONS = { manualShadows: true } as const;
 
@@ -63,6 +64,7 @@ export function DeskCanvas({
   savedDeskHeight,
   onDeskHeightChange,
 }: DeskCanvasProps) {
+  const host = useHostCapabilities();
   const containerRef = useRef<HTMLDivElement>(null);
   const tiltLayerRef = useRef<HTMLDivElement>(null);
   const turntableRef = useRef<HTMLButtonElement>(null);
@@ -310,11 +312,12 @@ export function DeskCanvas({
       <DeskScene3D
         books={deskBooks}
         deskRef={tiltLayerRef}
-        turntable={{ toolRef: turntableRef, engaged: listeningEngaged, dropActive: dropOnTurntable }}
+        // IPAD.md §3.4: no audio on this host, so no listening tool to drop a book on.
+        turntable={host?.audio ? { toolRef: turntableRef, engaged: listeningEngaged, dropActive: dropOnTurntable } : undefined}
         notepad={{ anchorRef: notepadAnchorRef, bindingRef: notepadBindingRef, textareaRef: notepadTextareaRef }}
       />
     ),
-    [deskBooks, listeningEngaged, dropOnTurntable],
+    [deskBooks, listeningEngaged, dropOnTurntable, host?.audio],
   );
   // M49 §C: every caster on the Desk reports its own movement, so the shadow
   // map is redrawn only on frames where something moved.
@@ -367,13 +370,15 @@ export function DeskCanvas({
           bindingRef={notepadBindingRef}
           textareaRef={notepadTextareaRef}
         />
-        <ListeningTool
-          toolRef={turntableRef}
-          engaged={listeningEngaged}
-          onToggle={onToggleListening}
-          show3D={show3D}
-          dropActive={dropOnTurntable}
-        />
+        {host?.audio && (
+          <ListeningTool
+            toolRef={turntableRef}
+            engaged={listeningEngaged}
+            onToggle={onToggleListening}
+            show3D={show3D}
+            dropActive={dropOnTurntable}
+          />
+        )}
       </div>
       {deskSize && (
         <DeskResizeHandle

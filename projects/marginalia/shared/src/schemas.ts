@@ -16,6 +16,10 @@ export const LLMProviderIdSchema = z.enum([
   "openai-compatible",
   "claude-agent",
   "codex-cli",
+  // IPAD.md §4: OpenAI's "Sign in with ChatGPT" for local apps — an OAuth
+  // sign-in plus the Responses API, drawing on the reader's ChatGPT plan.
+  // Registered only by a host that can run the sign-in (iOS, M53).
+  "chatgpt-signin",
 ]);
 export type LLMProviderId = z.infer<typeof LLMProviderIdSchema>;
 
@@ -799,6 +803,7 @@ export const ProviderProfileSchema = z.object({
   anthropicApiKey: z.string(), // masked
   claudeAgentModel: z.string(),
   codexModel: z.string(),
+  chatgptModel: z.string(),
   openaiBaseUrl: z.string(),
   openaiModel: z.string(),
   openaiApiKey: z.string(), // masked
@@ -815,6 +820,7 @@ export const CreateProviderProfileBodySchema = z.object({
   anthropicApiKey: z.string().optional(),
   claudeAgentModel: z.string().optional(),
   codexModel: z.string().optional(),
+  chatgptModel: z.string().optional(),
   openaiBaseUrl: z.string().optional(),
   openaiModel: z.string().optional(),
   openaiApiKey: z.string().optional(),
@@ -911,6 +917,29 @@ export const ProviderAuthFlowStateSchema = z.object({
   message: z.string().nullable(),
 });
 export type ProviderAuthFlowState = z.infer<typeof ProviderAuthFlowStateSchema>;
+
+// ---------------------------------------------------------------------------
+// Sign in with ChatGPT (IPAD.md §4, M53): the `chatgpt-signin` provider's
+// sign-in, answered by a host that registers that provider (iOS) under
+// `/api/chatgpt/*`. Like the CLI sign-in above it is per device, not per
+// profile: one ChatGPT account, any number of profiles naming models on it.
+// No token ever crosses this boundary.
+// ---------------------------------------------------------------------------
+
+/** GET/POST/DELETE /api/chatgpt/session. `error` is set only when a sign-in
+ * that was attempted failed; a sign-in the reader cancelled has none. */
+export const ChatGPTSessionSchema = z.object({
+  signedIn: z.boolean(),
+  email: z.string().nullable(),
+  error: z.string().nullable().optional(),
+});
+export type ChatGPTSession = z.infer<typeof ChatGPTSessionSchema>;
+
+/** GET /api/chatgpt/models: the models the signed-in account may use. */
+export const ChatGPTModelsSchema = z.object({
+  models: z.array(z.object({ slug: z.string(), displayName: z.string() })),
+});
+export type ChatGPTModels = z.infer<typeof ChatGPTModelsSchema>;
 
 /**
  * What the Settings setup guide knows about one CLI on *this* machine

@@ -3858,30 +3858,74 @@ _**Built 2026-12-09.** Handlers are in `core/api/`; audio and the CLI sign-ins s
 ⚠️ **Do not start until M50.5 §A1's frame-rate number is recorded** (decisions.md
 2026-12-08 latest). If it is poor, the reader work in M50.5 §B4 comes first.
 
-- [ ] `ios/`: the Capacitor project, the Worker running `core/`, the `/api` interceptor and
+- [x] `ios/`: the Capacitor project, the Worker running `core/`, the `/api` interceptor and
       asset serving. ⚠️ **The interceptor covers `XMLHttpRequest` as well as `fetch`**
       (IPAD.md §3.3): epub.js loads books over XHR, and M50 measured a fetch-only
       interceptor at 0 hits with a book that never opened. Both route `/api/` to the same
       Worker handler. Do not change `EpubRenderer` to suit this host.
-- [ ] WASM SQLite `Db`, OPFS `Files`, Keychain `Secrets`. ⚠️ **The SAH pool install retries
+- [x] WASM SQLite `Db`, OPFS `Files`, Keychain `Secrets`. ⚠️ **The SAH pool install retries
       with backoff** (IPAD.md §3.2): M50 saw `InvalidStateError` on 3 of 6 returns from
       another page that still held the files' locks, and a WebContent reload hits the same
       thing. After a bounded wait (a few seconds), show a designed "library is busy, retrying"
       state. **Never present an empty library.**
-- [ ] Capacitor 9 drops user scripts added in `webViewConfiguration(for:)`; add them in
+- [x] Capacitor 9 drops user scripts added in `webViewConfiguration(for:)`; add them in
       `capacitorDidLoad()` (NOTES.md "M50", `CAPBridgeViewController.swift:303`).
-- [ ] `chatgpt-signin` provider (re-read its terms first, §4); `openai-compatible` with the
+- [x] `chatgpt-signin` provider (re-read its terms first, §4); `openai-compatible` with the
       Gemini free-tier notice.
-- [ ] Importing from the Files app and the share sheet.
-- [ ] The vault folder picker and security-scoped bookmark plugin, or publish hidden by
-      capability until it lands.
-- [ ] Development loop: the installed app points at the Vite dev server for hot reload.
+      _2026-12-09: the Gemini notice is built. `chatgpt-signin` was first blocked on a
+      registered client and a domain. It was then **built on OpenAI's local-app flow**
+      instead, which needs neither: `dynamic_agent_client` plus a loopback redirect the
+      plugin listens for (decisions.md 2026-12-09 "M53, later"). On the device, sign-in and
+      Gemini pass. ChatGPT requests failed on CORS and now go through native code; the
+      operator needs to re-run that (NOTES.md "M53 Verify", second device run).
+      2026-12-10: the third device run passes — ChatGPT answers through native code, and
+      Gemini's 503s now retry._
+- [x] Importing from the Files app and the share sheet.
+- [x] The vault folder picker and security-scoped bookmark plugin, or publish hidden by
+      capability until it lands. _Built; not yet driven on a device (RUNBOOK step 7)._
+- [x] Development loop: the installed app points at the Vite dev server for hot reload.
 
-- [ ] **Verify:** run the acceptance below for real, on the app or device it names.
+- [x] **Verify:** run the acceptance below for real, on the app or device it names.
 
 _Acceptance: on the iPad, with the Mac switched off: import an EPUB and a PDF, read, highlight,
 ask with `chatgpt-signin`, ask with a Gemini key, digest a book, publish to a picked vault
 folder, force-quit and find everything still there._
+
+_**Built 2026-12-09** on `m53-ios-host`, verified in WebKit and the simulator, **not yet on
+the iPad**. The device run is `ios/RUNBOOK.md`; what was checked and how is in NOTES.md
+"M53"._
+
+_**Closed 2026-12-10** by the operator after three device runs (NOTES.md "M53 Verify"):
+import (EPUB and PDF), reading, highlighting, asking with `chatgpt-signin` and with Gemini,
+digests, and reload/restart all passed. ⚠️ **Publishing to a picked vault folder (RUNBOOK
+step 7) was not reported as driven.** It is carried into M54's device run rather than left
+unstated. The reader defects that run found are M53.5._
+
+### M53.5 — The operator's first device run: reader follow-ups (web/, both hosts)
+
+Reported 2026-12-09 (NOTES.md "M53 Verify"). These are web reader defects, not iOS-host
+ones, so they are fixed in `web/` and verified on the desktop and on the iPad. Drive the app
+for each (CLAUDE.md: a reading-surface change is verified by reading).
+
+- [x] Books open as a spread by default (`spread_mode: auto`), and page numbers are on
+      (`page_number_mode: book`). _Done 2026-12-09._
+- [ ] **Changing single ↔ spread applies at once, in the open book.** It applies today only
+      on the next open, a boundary M12 chose because epub.js's `spread` is a `renderTo`
+      option. Re-create the rendition at the current location (the CFI), or use
+      `rendition.spread()` if it reflows correctly. Measure which one does before choosing.
+      The pane width must change in the same render, or this produces the next item.
+- [ ] **No garbled layout when single-page mode meets a spread-width pane.** The screenshot
+      shows two ~380 px heavily justified columns in a full-width pane. Reproduce it on the
+      desktop by toggling the setting with a book open, then reloading. Find which of
+      `spreadMode` (read once per open), `effectivePaneWidth` (`useReaderPaneWidth`) and
+      epub.js's own spread decision disagree.
+- [ ] **PDF, reflowed view: a swipe turns the page**, as the arrows already do.
+- [ ] **PDF, scrolling view: page numbers show, and the chapter percentage moves** (it stays
+      at 0% today).
+
+_Acceptance: on the iPad and the desktop, toggle single ↔ spread with a book open, and the
+page re-lays out at once with clean columns and no reopen. In a PDF's reflowed view, swipe to
+turn a page. In its scrolling view, page numbers show and the percentage advances._
 
 ### M54 — iPad I5: The `WKWebView` pass
 
@@ -3899,6 +3943,8 @@ folder, force-quit and find everything still there._
       automated check inside the app: if it is now ~0%, close this.
 - [ ] Nothing may detect the iPad from the user agent: `WKWebView` reports a desktop Mac
       (`Macintosh; Intel Mac OS X 10_15_7`).
+- [ ] Carried from M53: publish to a picked vault folder on the device (RUNBOOK step 7),
+      and confirm the bookmark survives a force-quit.
 
 - [ ] **Verify:** run the acceptance below for real, on the app or device it names.
 

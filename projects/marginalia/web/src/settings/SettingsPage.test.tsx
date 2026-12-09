@@ -8,6 +8,7 @@ import type {
   UsageSummary,
 } from "@marginalia/shared";
 import { SettingsPage } from "./SettingsPage.js";
+import { setHostCapabilitiesForTest } from "../app/hostCapabilities.js";
 
 const SETTINGS: Settings = {
   vaultPath: "",
@@ -44,6 +45,7 @@ const DEFAULT_PROFILE: ProviderProfile = {
   anthropicApiKey: "",
   claudeAgentModel: "claude-sonnet-5",
   codexModel: "",
+  chatgptModel: "",
   openaiBaseUrl: "",
   openaiModel: "",
   openaiApiKey: "",
@@ -190,5 +192,43 @@ describe("SettingsPage binder", () => {
     fireEvent.click(within(tablist).getByRole("tab", { name: "Usage" }));
     await screen.findByText(/Loading usage|Couldn't load usage|Today/);
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  });
+});
+
+// IPAD.md §3.4: on a host with no audio there is no Audio divider at all, and
+// the LLM divider offers no CLI sign-in.
+describe("SettingsPage on a host without audio or CLI providers (the iPad)", () => {
+  it("drops the Audio divider and the CLI sign-ins", async () => {
+    setHostCapabilitiesForTest({ audio: false, cliProviders: false, vault: false, vaultPicker: false, providers: ["openai-compatible"] });
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    );
+    const tabs = (await screen.findAllByRole("tab")).map((t) => t.textContent);
+    expect(tabs).not.toContain("Audio");
+    fireEvent.click(screen.getByRole("tab", { name: "LLM" }));
+    expect(screen.queryByText(/Sign in once per machine/)).toBeNull();
+  });
+});
+
+describe("the provider picker on the iPad (IPAD.md §4: no Claude, no CLI)", () => {
+  it("offers only openai-compatible tiles, and says what Gemini's free tier does with what is sent", async () => {
+    setHostCapabilitiesForTest({ audio: false, cliProviders: false, vault: false, vaultPicker: false, providers: ["openai-compatible"] });
+    render(
+      <MemoryRouter>
+        <SettingsPage />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole("tab", { name: "LLM" }));
+    const [edit] = await screen.findAllByRole("button", { name: "Edit" });
+    fireEvent.click(edit);
+    const billing = within(screen.getAllByRole("group", { name: "Billing" })[0]);
+    expect(billing.queryByRole("button", { name: /Subscription/i })).toBeNull();
+    const providers = within(screen.getAllByRole("group", { name: "Provider" })[0]);
+    expect(providers.queryByRole("button", { name: "Anthropic" })).toBeNull();
+    expect(providers.queryByRole("button", { name: /Codex/ })).toBeNull();
+    fireEvent.click(providers.getByRole("button", { name: "Google Gemini" }));
+    expect(screen.getByRole("note").textContent).toMatch(/free tier/);
   });
 });

@@ -3,6 +3,96 @@
 Short, dated entries. Newest first. Amend CLAUDE.md's "Settled decisions" when one of
 these changes the rules.
 
+## 2026-12-09 (M53, later) — `chatgpt-signin` is built on the local-app flow, not a registered client
+
+The earlier entry below blocked `chatgpt-signin` on a pre-registered OpenAI client and a
+Universal Link domain. The operator asked to ship it, and a re-read found neither is needed.
+
+- **The flow is OpenAI's documented one for "open-source and locally hosted apps"**
+  (developers.openai.com/siwc/token-sharing-open-source, read 2026-12-09). The first sign-in
+  registers the install itself (`client_id=dynamic_agent_client`, `agent_name_hint`). OpenAI
+  returns the issued client id on the callback, and later sign-ins and refreshes use it. The
+  docs require the redirect to be a **loopback** URL, `http://127.0.0.1:<port>/auth/callback`.
+  The earlier entry ruled this out because "iOS's auth session does not return to" loopback.
+  It doesn't need to: **the plugin listens on 127.0.0.1 itself while the sign-in sheet is open**,
+  takes the code from the redirect, and dismisses the sheet. That is RFC 8252 §7.3 on a phone.
+  It needs no domain, no AASA file and no client-id request.
+- **Probed, not assumed:** `auth.openai.com/api/accounts/authorize` with these exact
+  parameters answers `302 → /log-in` for both port 1455 and an arbitrary port. A custom-scheme
+  redirect is refused (`param: redirect_uri`). A bare UUID as `ext_agent_host_id` is refused.
+  The documented form is `urn:uuid:<uuid>`. `api.openai.com` answers CORS preflights with `*`,
+  so inference runs in the Worker like every other provider.
+- **The refresh token never reaches JavaScript.** `ChatGPTPlugin.swift` holds it, with the
+  issued client id and the host id, in the Keychain under a service of its own, apart from
+  `KeychainPlugin`, whose `getAll` hands every item to the page. JS gets only the one-hour
+  access token, which the Worker caches in memory and refreshes through one shared request.
+  The docs say to keep tokens out of browser storage. Refresh tokens rotate, so two refreshes
+  at once would sign the reader out.
+- **Sign-in is per device, not per profile**, like the desktop's CLI sign-ins. A profile names
+  only a model, in a new `chatgpt_model` column (migration 45). It does not reuse
+  `codex_model`, because Codex CLI names and Responses API slugs are different namespaces.
+- **The provider lives in `core/llm/chatgptSignin.ts`, host-agnostic**, and is registered only
+  by the iOS host, and only when the native plugin is present. So using it on desktop (IPAD.md
+  §8) is a factory plus a loopback listener in Node, and needs no new provider.
+- **The flow's own request rules are followed:** `store: false`, `stream: true`, no
+  `max_output_tokens` (rejected, so the role's response length is a request here, as for the
+  CLI providers), instructions in `instructions`, never a `system` input item, and only
+  `response.completed` counts as success. `extract()` asks for the JSON Schema in words and
+  checks the result with zod, because `text.format` is not among the documented features.
+- **Ledger:** cost basis `notional`, like `codex-cli`. It is the same plan without the CLI.
+- *Unverified until the device run:* that the authentication sheet loads the loopback page,
+  and that the plan's models answer within the 200K context the provider declares. No
+  context window is documented per model. 200K is deliberately conservative.
+
+## 2026-12-09 (M53 device feedback) — books open as a spread, page numbers on
+
+- `spread_mode` now defaults to `auto` and `page_number_mode` to `book`. Both were "unchanged
+  until a reader opts in". The operator asked for both after the first device run. A stored
+  value is untouched, so this changes only settings nobody has set.
+- A provider's error body is shown as its own sentence, not raw JSON, and an HTTP 402 is
+  `refused` ("billing") rather than `unknown`. Found with a Gemini key whose project had no
+  prepaid credit left.
+- **Reopened, not yet fixed:** "a spread toggle takes effect on the next open" was a deliberate
+  boundary (ReaderPage.tsx, M12). The operator reports it as a defect, and it travels with the
+  garbled single-page layout at spread width (NOTES.md "M53 Verify"). That work is TASKS.md
+  M53.5.
+
+## 2026-12-09 (M53) — the iOS host: what it took that IPAD.md left open
+
+IPAD.md §3, built on `m53-ios-host` (NOTES.md "M53"). The choices M54 and M55 inherit:
+
+- **`ios/` is a workspace package; the Xcode project is `ios/native/`** (Capacitor's
+  `ios.path`), so `ios/` holds the host's TS beside it. iPad-only (`TARGETED_DEVICE_FAMILY = 2`,
+  IPAD.md §1). Bundle id `com.marginalia.reader.dev`, the Desktop's placeholder prefix (§9).
+- **The page is web/ unchanged, entered through `ios/src/main/boot.ts`,** which starts the
+  Worker and installs the `fetch` interceptor and the XHR shim before importing
+  `web/src/main.tsx`. App requests wait inside the Worker until the library opens, so nothing
+  ever answers from an empty or fresh database. If opening fails, requests get a 503.
+- **`GET /api/capabilities` is a core route** (both hosts) returning `audio`, `cliProviders`,
+  `vault`, `vaultPicker` and the registered `providers`. The UI reads it through
+  `web/src/app/hostCapabilities.ts` and hides gated controls until it answers. Both hosts answer
+  in milliseconds, and a control that appears late beats one that appears and vanishes.
+  `providers` exists so the picker can hide `anthropic`, which is not a CLI provider and so
+  isn't covered by `cliProviders`.
+- **Keys live in the Keychain, never in SQLite, on iOS.** The page reads them all at boot (the
+  seam's reads are synchronous) and writes through. Items are this-device-only, so a synced or
+  copied database carries none (§5 already excludes secrets from sync).
+- **The vault is a `vault:/` location answered by the page.** Only the page can call a
+  Capacitor plugin, so the Worker asks it over a small call channel (`PageCall`). Settings
+  stores `vault:/` as the vault path, and core publishes through `Files` unchanged. A new
+  capability, `vaultPicker`, swaps the path field for "Choose folder…". The iOS host answers
+  `/api/vault/folder` itself rather than core, because only a host with a picker has one.
+- **Books opened from outside the app** (Files, a share sheet) go through the library's own
+  import path via `web/src/library/externalImports.ts`, a host-agnostic offer/receive seam. It
+  is not a second upload, so progress, errors and the PDF job look the same.
+- **`chatgpt-signin` is not built.** The terms were re-read as §4 requires. The documented
+  native path needs a pre-registered client and a Universal Link domain, both the operator's
+  to arrange (NOTES.md "M53"). **Open:** request them, or ship iOS with `openai-compatible`
+  first. Nothing in M54 depends on it.
+- *Rejected:* a fetch-only interceptor (M50 measured why); `request.formData()` for uploads (a
+  `File` is posted to the Worker uncopied and streamed into OPFS); an `isIOS` check anywhere
+  in web/.
+
 ## 2026-12-09 (M52) — handlers live in `core/api/`; the host matches, stages and serves
 
 IPAD.md §3.3, built. The choices M53 would otherwise re-decide:

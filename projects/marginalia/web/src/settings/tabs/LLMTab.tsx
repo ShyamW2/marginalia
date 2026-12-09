@@ -1,6 +1,7 @@
 import { ProviderAuth } from "../ProviderAuth.js";
 import { ProviderPicker } from "../ProviderPicker.js";
 import styles from "../SettingsPage.module.css";
+import { useHostCapabilities } from "../../app/hostCapabilities.js";
 
 /** M19: the flat single-provider form became two role pickers (query,
  * digest) built once (ProviderPicker) and reused here, in the scan's slider,
@@ -8,6 +9,8 @@ import styles from "../SettingsPage.module.css";
  * M19.7: max response length moved from a single global field here into
  * each role picker (it's a role property now, not a shared global one). */
 export function LLMTab() {
+  // The CLI sign-ins exist only where those providers can run (IPAD.md §3.4).
+  const host = useHostCapabilities();
   return (
     <>
       <p className={styles.hint}>
@@ -20,7 +23,7 @@ export function LLMTab() {
         to be Claude. The name shown next to an answer comes from the endpoint you
         configured here, never from what the model itself says it is.
       </p>
-      <ProviderAuth />
+      {host?.cliProviders && <ProviderAuth />}
       <ProviderPicker role="query" variant="full" />
       <ProviderPicker role="digest" variant="full" />
     </>

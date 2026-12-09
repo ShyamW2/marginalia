@@ -72,6 +72,7 @@ providerProfilesRouter.post("/:id/test", async (request, { db, params }) => {
     anthropicApiKey?: string;
     claudeAgentModel?: string;
     codexModel?: string;
+    chatgptModel?: string;
     openaiBaseUrl?: string;
     openaiModel?: string;
     openaiApiKey?: string;
@@ -86,6 +87,9 @@ providerProfilesRouter.post("/:id/test", async (request, { db, params }) => {
   if (candidate.provider === "openai-compatible" && (!candidate.openaiBaseUrl || !candidate.openaiModel)) {
     return json({ ok: false, error: "Base URL and model are required." });
   }
+  if (candidate.provider === "chatgpt-signin" && !candidate.chatgptModel) {
+    return json({ ok: false, error: "Sign in with ChatGPT and choose a model." });
+  }
 
   // Max response length is a per-role setting (M19.7), not part of a
   // profile — irrelevant to a one-word connection test regardless, so the
@@ -97,6 +101,7 @@ providerProfilesRouter.post("/:id/test", async (request, { db, params }) => {
         anthropicModel: candidate.anthropicModel ?? "",
         claudeAgentModel: candidate.claudeAgentModel ?? "",
         codexModel: candidate.codexModel ?? "",
+        chatgptModel: candidate.chatgptModel ?? "",
         openaiApiKey: candidate.openaiApiKey ?? "",
         openaiContextTokens: candidate.openaiContextTokens ?? 32768,
       } as ProviderProfile)?.provider

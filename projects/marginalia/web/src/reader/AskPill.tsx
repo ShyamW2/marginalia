@@ -31,8 +31,9 @@ interface AskPillProps {
    * a reason teaches the rule. See `isDefinableTerm`. */
   definable: boolean;
   /** M22.6 C "'Play from here' joins the selection pill": starts listening
-   * at the selected sentence rather than the section's first. */
-  onPlayFromHere: () => void;
+   * at the selected sentence rather than the section's first. Absent on a
+   * host with no audio (IPAD.md §3.4), and then the button is not shown. */
+  onPlayFromHere?: () => void;
   /** M30 A: the reader's own names for the four kind slots (settings, not
    * the hardcoded constant) — see highlightKinds.ts's `kindLabelsFromSettings`. */
   labels: Record<HighlightKind, string>;
@@ -128,13 +129,15 @@ export function AskPill({
             onClick={() => onPickKind(kind)}
           />
         ))}
-        <IconButton
-          icon={<AudioTransportIcon kind="play-from" size={14} />}
-          label="Play from here"
-          size="sm"
-          className={styles.playFromButton}
-          onClick={onPlayFromHere}
-        />
+        {onPlayFromHere && (
+          <IconButton
+            icon={<AudioTransportIcon kind="play-from" size={14} />}
+            label="Play from here"
+            size="sm"
+            className={styles.playFromButton}
+            onClick={onPlayFromHere}
+          />
+        )}
         <Button
           variant="outline"
           size="sm"

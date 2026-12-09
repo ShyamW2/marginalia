@@ -284,8 +284,38 @@ export class OpenAICompatProvider implements LLMProvider {
   }
 }
 
+/**
+ * The endpoint's own sentence, when its error body has one. OpenAI and most
+ * servers send `{error: {message}}`; Google's endpoint wraps that in an array.
+ * Without this a reader saw the raw JSON (NOTES.md "M53 Verify", a Gemini 402).
+ * Exported for tests.
+ */
+export function errorMessageFromBody(text: string): string {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    const body = (Array.isArray(parsed) ? parsed[0] : parsed) as
+      | { error?: { message?: unknown } | string; message?: unknown }
+      | undefined;
+    const message =
+      typeof body?.error === "string" ? body.error : (body?.error?.message ?? body?.message);
+    if (typeof message === "string" && message.trim()) return message.trim();
+  } catch {
+    /* not JSON */
+  }
+  return text;
+}
+
+/** Server-side and gateway failures that a later attempt can clear. */
+const TRANSIENT_STATUSES = new Set([500, 502, 503, 504]);
+
 async function mapHttpError(response: Response): Promise<LLMError> {
-  const message = await response.text().catch(() => response.statusText);
+  const raw = await response.text().catch(() => response.statusText);
+  const message = errorMessageFromBody(raw) || response.statusText;
+  if (response.status === 402) {
+    // Payment required: the account behind the key has no credit. Not an
+    // auth failure, and retrying will not help.
+    return new LLMError("refused", `The provider refused for billing: ${message}`);
+  }
   if (response.status === 401 || response.status === 403) {
     return new LLMError("auth", message);
   }
@@ -294,6 +324,13 @@ async function mapHttpError(response: Response): Promise<LLMError> {
   }
   if (response.status === 413) {
     return new LLMError("context_too_large", message);
+  }
+  if (TRANSIENT_STATUSES.has(response.status)) {
+    // The endpoint is up but momentarily can't serve: Gemini's free tier
+    // answers 503 "high demand" intermittently (NOTES.md "M53 Verify"). As
+    // "network", the digest's withNetworkRetry backs off and tries again
+    // rather than failing the chapter on the first one.
+    return new LLMError("network", message);
   }
   return new LLMError("unknown", message);
 }

@@ -12,7 +12,7 @@
   },
   "scripts": {
     "build": "tsc -b && tsc -p tsconfig.test.json",
-    "test": "vitest run"
+    "test": "vitest run && MARGINALIA_TEST_DB=wasm vitest run"
   },
   "dependencies": {
     "@marginalia/shared": "workspace:*",
