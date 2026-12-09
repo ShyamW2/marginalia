@@ -51,6 +51,7 @@ import { KeyCapAnchor } from "../shortcuts/KeyCap.js";
 import { useReaderThemeVars } from "./useReaderThemeVars.js";
 import { ChevronIcon } from "./ChevronIcon.js";
 import { AudioTransportIcon } from "./AudioTransportIcon.js";
+import { useHostCapabilities } from "../app/hostCapabilities.js";
 import { Button } from "../controls/Button.js";
 import { IconButton } from "../controls/IconButton.js";
 import { Slider } from "../controls/Slider.js";
@@ -474,6 +475,8 @@ export function ReaderView({
   findRequestKey,
   onFindHandoffToScan,
 }: ReaderViewProps) {
+  // IPAD.md §3.4: what this host lacks is hidden, never shown and failed.
+  const host = useHostCapabilities();
   const openSettingsToLLM = useOpenSettings("llm");
   const reducedMotion = useReducedMotion();
   // M24.7 §C, redone 2026-08-24: the strip's own row-count switch, and the
@@ -4110,7 +4113,7 @@ export function ReaderView({
               hasNext={hasNextChapter}
             />
             {digestCluster}
-            {listeningCluster}
+            {host?.audio && listeningCluster}
           </div>
           <div className={styles.topRowCenter}>
             {/* Doorway transition (DESIGN.md): shares a layoutId with the
@@ -4169,12 +4172,14 @@ export function ReaderView({
             <ChromeSlotPortal>
               <IconButton icon={<MagnifierIcon />} label="Search" onClick={() => handleFindShortcut()} />
               <IconButton ref={scanButtonRef} icon={<ScanIcon />} label="Scan" onClick={onOpenScan} />
-              <IconButton
-                icon={<PublishIcon />}
-                label={publishing ? "Publishing…" : "Publish"}
-                disabled={publishing}
-                onClick={onPublish}
-              />
+              {host?.vault && (
+                <IconButton
+                  icon={<PublishIcon />}
+                  label={publishing ? "Publishing…" : "Publish"}
+                  disabled={publishing}
+                  onClick={onPublish}
+                />
+              )}
             </ChromeSlotPortal>
           </div>
           </div>
@@ -4405,7 +4410,7 @@ export function ReaderView({
                 onAsk={handleAsk}
                 onDefine={() => void handleDefine()}
                 definable={isDefinableTerm(pendingSelection.exact)}
-                onPlayFromHere={() => void handlePlayFromSelection()}
+                onPlayFromHere={host?.audio ? () => void handlePlayFromSelection() : undefined}
                 labels={kindLabels}
                 onLinkQuote={() => void handleLinkQuote()}
               />
@@ -4608,7 +4613,7 @@ export function ReaderView({
           >
             {progressGroup}
             {digestCluster}
-            {listeningCluster}
+            {host?.audio && listeningCluster}
             {/* M40 §C9: a reader setting remembered per book — meaningless
                 for the native pane (no flow concept there; M41 §C1's own
                 zoomed-in continuous scroll is a derived render state, never

@@ -13,6 +13,7 @@ import { usageRouter } from "./usage.js";
 import { threadsRouter } from "./threads.js";
 import { notepadRouter } from "./notepad.js";
 import { jobsRouter } from "./jobs.js";
+import { capabilitiesRouter } from "./capabilities.js";
 
 export const apiRoutes: Route[] = [
   resourcesRouter,
@@ -26,4 +27,5 @@ export const apiRoutes: Route[] = [
   threadsRouter,
   notepadRouter,
   jobsRouter,
+  capabilitiesRouter,
 ].flatMap((router) => router.routes);

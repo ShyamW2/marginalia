@@ -20,6 +20,7 @@ import { emitProviderRolesSaved } from "./providerBus.js";
 import { Button } from "../controls/Button.js";
 import { Slider } from "../controls/Slider.js";
 import styles from "./ProviderPicker.module.css";
+import { useHostCapabilities, type HostCapabilities } from "../app/hostCapabilities.js";
 
 function formatTokens(value: number): string {
   return `${Math.round(value).toLocaleString()} tokens`;
@@ -204,6 +205,20 @@ const PROVIDER_OPTIONS: Record<BillingCategory, ProviderOption[]> = {
   ],
 };
 
+/**
+ * IPAD.md §3.4: offer only what this host can run. A tile for a provider the
+ * host does not register (Claude and the CLI providers on iOS, §4) is hidden,
+ * and so is a billing category left with nothing in it. Until capabilities
+ * arrive, nothing is filtered: the desktop's list is the safe default.
+ */
+function offered(option: ProviderOption, host: HostCapabilities | null): boolean {
+  if (!host) return true;
+  const provider = option.patch.provider;
+  // "Coming soon" tiles name a CLI provider that has not landed here yet.
+  if (!provider) return option.disabled ? host.cliProviders : true;
+  return host.providers.includes(provider);
+}
+
 function categoryFromDraft(draft: Draft): BillingCategory {
   if (draft.provider === "claude-agent" || draft.provider === "codex-cli") return "subscription";
   if (draft.provider === "anthropic") return "hosted";
@@ -225,6 +240,8 @@ function ProviderFields({ draft, onChange, idPrefix }: ProviderFieldsProps) {
   // ProviderPicker below), so a lazy initializer derived once from the
   // draft that's already there is correct and never goes stale.
   const [category, setCategory] = useState<BillingCategory>(() => categoryFromDraft(draft));
+  const host = useHostCapabilities();
+  const options = (cat: BillingCategory) => PROVIDER_OPTIONS[cat].filter((option) => offered(option, host));
 
   function set<K extends keyof Draft>(key: K, value: Draft[K]) {
     onChange({ ...draft, [key]: value });
@@ -235,7 +252,7 @@ function ProviderFields({ draft, onChange, idPrefix }: ProviderFieldsProps) {
     // Land on a real, working selection immediately rather than a category
     // shown with no provider tile active yet — the first non-disabled
     // option is as good a default as any.
-    const first = PROVIDER_OPTIONS[next].find((option) => !option.disabled);
+    const first = options(next).find((option) => !option.disabled);
     if (first) onChange({ ...draft, ...first.patch });
   }
 
@@ -261,7 +278,7 @@ function ProviderFields({ draft, onChange, idPrefix }: ProviderFieldsProps) {
       <div className={styles.field}>
         <label className={styles.label}>Billing</label>
         <div className={styles.toggleRow} role="group" aria-label="Billing">
-          {CATEGORY_ORDER.map((cat) => (
+          {CATEGORY_ORDER.filter((cat) => options(cat).length > 0).map((cat) => (
             <Button
               key={cat}
               variant="outline"
@@ -279,7 +296,7 @@ function ProviderFields({ draft, onChange, idPrefix }: ProviderFieldsProps) {
       <div className={styles.field}>
         <label className={styles.label}>Provider</label>
         <div className={styles.toggleRow} role="group" aria-label="Provider">
-          {PROVIDER_OPTIONS[category].map((option) => (
+          {options(category).map((option) => (
             <Button
               key={option.key}
               variant="outline"
@@ -296,6 +313,15 @@ function ProviderFields({ draft, onChange, idPrefix }: ProviderFieldsProps) {
           ))}
         </div>
       </div>
+      {draft.provider === "openai-compatible" && (draft.openaiBaseUrl ?? "") === GEMINI_HOSTED_URL && (
+        // IPAD.md §4: the free tier is the reason to pick this preset, and its
+        // terms let Google use what is sent. The context ladder sends whole books.
+        <p className={styles.hint} role="note">
+          On Google AI Studio's free tier, what you send may be used to improve Google's
+          models — and asking about a passage can send the whole book. Use a paid key if
+          that matters to you.
+        </p>
+      )}
 
       {draft.provider === "claude-agent" && (
         <div className={styles.field}>

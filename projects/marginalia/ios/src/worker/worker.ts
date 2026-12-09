@@ -77,7 +77,7 @@ const cancelled = new Set<number>();
 async function handle(id: number, request: Request, upload: UploadPart | undefined): Promise<void> {
   // Answered before the library opens, so the page's health check does not
   // report a dead server while the "busy" state is showing.
-  const early = healthResponse(request) ?? capabilitiesResponse(request, () => ({ audio: false, cliProviders: false, vault }));
+  const early = healthResponse(request) ?? capabilitiesResponse(request);
   let response: Response;
   if (early) response = early;
   else if ((await ready, bootError)) response = errorJson(503, "library_unavailable");

@@ -5,6 +5,7 @@ import { captureOverlayOrigin, setPendingOverlayOrigin } from "../controls/overl
 import { IconButton } from "../controls/IconButton.js";
 import { BrainIcon, MagnifierIcon, PlayIcon, PublishIcon, TrashIcon } from "../controls/icons.js";
 import styles from "./BookActionCard.module.css";
+import { useHostCapabilities } from "../app/hostCapabilities.js";
 
 /** M22.6 §D: how close the card is allowed to sit to the viewport edge before
  * it gets nudged back in. */
@@ -67,6 +68,7 @@ export function BookActionCard({
   openOriginRef,
   onCaptureOpening,
 }: BookActionCardProps) {
+  const host = useHostCapabilities();
   const navigate = useNavigate();
   const location = useLocation();
   const cardRef = useRef<HTMLDivElement>(null);
@@ -179,29 +181,33 @@ export function BookActionCard({
                 openScan(e);
               }}
             />
-            <IconButton
-              variant="ghost"
-              size="sm"
-              icon={<PlayIcon size={16} />}
-              label="Listen"
-              onClick={(e) => {
-                e.stopPropagation();
-                openListen(e);
-              }}
-            />
+            {host?.audio && (
+              <IconButton
+                variant="ghost"
+                size="sm"
+                icon={<PlayIcon size={16} />}
+                label="Listen"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openListen(e);
+                }}
+              />
+            )}
           </>
         )}
-        <IconButton
-          variant="ghost"
-          size="sm"
-          icon={<PublishIcon size={16} />}
-          label={publishing ? "Publishing…" : "Publish"}
-          disabled={publishing}
-          onClick={(e) => {
-            e.stopPropagation();
-            onPublish(resource.id);
-          }}
-        />
+        {host?.vault && (
+          <IconButton
+            variant="ghost"
+            size="sm"
+            icon={<PublishIcon size={16} />}
+            label={publishing ? "Publishing…" : "Publish"}
+            disabled={publishing}
+            onClick={(e) => {
+              e.stopPropagation();
+              onPublish(resource.id);
+            }}
+          />
+        )}
         {/* Separated from the four identity actions above, not a fifth
             peer — the one destructive control on this card. */}
         <IconButton

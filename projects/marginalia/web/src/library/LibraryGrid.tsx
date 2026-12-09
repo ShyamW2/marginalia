@@ -7,6 +7,7 @@ import { Button } from "../controls/Button.js";
 import { IconButton } from "../controls/IconButton.js";
 import { TrashIcon } from "../controls/icons.js";
 import styles from "./LibraryGrid.module.css";
+import { useHostCapabilities } from "../app/hostCapabilities.js";
 
 interface LibraryGridProps {
   resources: ResourceSummary[];
@@ -32,6 +33,7 @@ export function LibraryGrid({
   onDelete,
   listeningEngaged = false,
 }: LibraryGridProps) {
+  const host = useHostCapabilities();
   const reducedMotion = useReducedMotion();
   const navigate = useNavigate();
 
@@ -79,7 +81,7 @@ export function LibraryGrid({
                   canonical keyboard/screen-reader path") — a real button,
                   not a div with a click handler, per DESIGN.md's
                   accessibility rule for the desk tool this mirrors. */}
-              {resource.textLayer && (
+              {host?.audio && resource.textLayer && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -89,15 +91,17 @@ export function LibraryGrid({
                   Listen
                 </Button>
               )}
-              <Button
-                variant="outline"
-                size="sm"
-                className={styles.publishButton}
-                disabled={publishingId === resource.id}
-                onClick={() => onPublish(resource.id)}
-              >
-                {publishingId === resource.id ? "Publishing…" : "Publish"}
-              </Button>
+              {host?.vault && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={styles.publishButton}
+                  disabled={publishingId === resource.id}
+                  onClick={() => onPublish(resource.id)}
+                >
+                  {publishingId === resource.id ? "Publishing…" : "Publish"}
+                </Button>
+              )}
               <IconButton
                 variant="danger"
                 size="sm"
