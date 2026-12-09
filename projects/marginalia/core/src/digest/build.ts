@@ -66,7 +66,7 @@ const ChapterPartSchema = z.object({
   characters: z.array(z.string()).max(20),
   // M18 "chapter labels on the coverage tiles": a few words, not a
   // sentence — the scan's coverage tile needs to fit it in a small hover
-  // readout. Spoiler-gating happens in routes/digest.ts, not here; this
+  // readout. Spoiler-gating happens in api/digest.ts, not here; this
   // schema doesn't know about the reader's bookmark.
   title: z.string(),
 });

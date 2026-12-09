@@ -11214,3 +11214,53 @@ Electron's runtime, driven from a hidden window.
    13 September package does the same. Books imported that way keep the loss (immutable).
 3. `package:mac:arm64` also builds an x64 DMG from the arm64-pruned stage tree.
 4. The in-repo `data/` database holds `file_path`s under the old "04 - Projects" folder name.
+
+## M52 — handlers, not Express — 2026-12-09
+
+Worked in a separate git worktree while M50.5 was in progress. Rulings are in decisions.md
+"2026-12-09 (M52)".
+
+**Measured (REFACTORING.md), non-test files.**
+
+| | before | after |
+|---|---|---|
+| `server/src` | 7,161 lines (45 files) | 4,581 lines (35 files) |
+| `core/src` | 13,506 lines (69 files) | 16,034 lines (81 files) |
+| files importing `express` or `multer` | 13 | 2 (`index.ts`, `http/expressAdapter.ts`) |
+
+**Behaviour.** Suites: core 479, server 181, web 729, shared 29, electron 22, all passing.
+core + server is the previous 652 plus 8 new adapter tests. The three old "route tests" call
+helper functions and never touched HTTP, so they could not show the acceptance on their own.
+
+- **204 HTTP checks** over every route, recorded before and after on a copy of the real
+  library with a stub model: status, headers and body, including ranges, 304s, uploads, the
+  413, malformed JSON, and a thread hung up mid-answer (model call aborted, nothing saved).
+  The only differences are those two runs of the old code also show: mtime ETags, re-encoded
+  audio bytes, and a usage figure's width. The first run found one real one (`OPTIONS` fell
+  through to the 404), fixed by giving the adapter its own router.
+- **The same 204 against the packaged server** (arm64, copied outside the repo): equal, apart
+  from the `@napi-rs/canvas` warning that is M51's finding 2.
+- **The production build in headless Chromium:** a thread and "Look deeper" arrived word by
+  word, Stop aborted the model call and saved nothing, and the tasks tray followed a job
+  started outside the page. No console errors. The packaged app's window was not opened.
+
+**For M53.** The iOS host owes each handler what `core/api/http.ts`'s header lists:
+- match `method` + `path` in table order (`/api/jobs/events` precedes `/api/jobs/:id`) and
+  pass decoded params;
+- stage `upload` routes' multipart field into a file `Files` can read;
+- turn a thrown error into 500 `{ error: message }`, and an unmatched `/api` path into 404
+  `{ error: "not_found" }`;
+- cancel the response body when the page aborts a stream. That is the only way a handler
+  learns its reader has gone.
+
+`/api/health` is still in `server/index.ts` (it reports Electron's GPU fallback), and there are
+no audio or provider-auth routes on iOS. The UI has to hide both by capability.
+
+**Found and not fixed.**
+1. **`package:mac:arm64` fails at signing when a certificate is in the keychain.** The staged
+   `shared/node_modules/{typescript,vitest}` are dangling links, and the 13 September stage
+   tree has the same two. `CSC_IDENTITY_AUTO_DISCOVERY=false` packages it unsigned.
+2. **The usage panel never shows a context size for `codex-cli`.** Kept as it was.
+3. **A fresh checkout with no `data/` folder resolves to the real Application Support
+   directory,** and tests that do not override the path write there. Create `data/` in a new
+   worktree before running anything.

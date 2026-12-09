@@ -227,7 +227,7 @@ export const AnchorSchema = z.object({
   // event carries no CFI (no format has one to give it), so a highlight
   // created from a native-pane selection sends null here — the server
   // resolves its offset/length from spineIndex + exact/prefix/suffix
-  // instead (routes/highlights.ts), same as the offset fallback already did.
+  // instead (api/highlights.ts), same as the offset fallback already did.
   // `highlights.cfi` itself has been nullable at the DB layer since
   // migration 41.
   cfi: z.string().min(1).nullable(),

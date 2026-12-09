@@ -64,6 +64,9 @@ export interface CanvasHost {
  */
 export interface Hash {
   sha256Hex(...parts: (string | Uint8Array)[]): string;
+  /** The same digest over a stored file followed by `suffix`, without needing
+   * the whole file in memory (M46, DESKTOP.md §4.3). */
+  sha256FileHex(location: string, suffix: string): Promise<string>;
 }
 
 export type SecretField = "anthropicApiKey" | "openaiApiKey";
@@ -93,7 +96,7 @@ export interface Platform {
 /** Builds a provider from a profile, or null if the profile is incomplete. */
 export type ProviderFactory = (
   profile: ProviderProfile,
-  maxResponseTokens: number,
+  maxResponseTokens?: number,
 ) => { provider: LLMProvider; model: string } | null;
 
 export interface Host {
@@ -104,6 +107,8 @@ export interface Host {
   platform: Platform;
   /** Providers only this host can run. `openai-compatible` is built into core. */
   providers: Partial<Record<LLMProviderId, ProviderFactory>>;
+  /** A resource has been deleted: drop whatever only this host keeps for it. */
+  forgetResource?(resourceId: string): Promise<void>;
 }
 
 let installed: Host | undefined;

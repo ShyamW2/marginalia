@@ -12,7 +12,7 @@ import { listThematicDigests, type ThematicDigest } from "./thematicStore.js";
 export interface ChapterVisibilityOptions {
   /** The reader's furthest saved position. No bookmark at all is the
    * caller's `-1` — the conservative "nothing revealed yet" default, same
-   * convention `routes/digest.ts`'s existing masking used. */
+   * convention `api/digest.ts`'s existing masking used. */
   bookmarkSpineIndex: number;
   /** Chapters explicitly revealed this session despite sitting past the
    * bookmark — client-tracked, never persisted (decisions.md 2026-07-29

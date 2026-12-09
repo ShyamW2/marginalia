@@ -426,7 +426,7 @@ export const MIGRATIONS: Migration[] = [
     // digested chapter, so they inherently spoil past the reader's
     // bookmark. This caches the *second*, bookmark-bounded reduce — only
     // one snapshot per resource is kept (the most recent), regenerated
-    // lazily (see routes/digest.ts) rather than on every request.
+    // lazily (see api/digest.ts) rather than on every request.
     version: 16,
     sql: `
       CREATE TABLE book_digest_snapshots (
@@ -685,7 +685,7 @@ export const MIGRATIONS: Migration[] = [
     // M34 §0a "measurements first" (decisions.md 2026-08-31, TASKS.md M34):
     // instrumentation, not a feature — nothing renders this column yet.
     //
-    // `routes/digest.ts`'s chapter-anchor route is a bare
+    // `api/digest.ts`'s chapter-anchor route is a bare
     // `locateQuoteAnchor(...) ?? chapterStartAnchor(...)`, so a posed
     // question whose quote the model paraphrased silently anchors at the
     // chapter's opening line instead — indistinguishable, after the fact,

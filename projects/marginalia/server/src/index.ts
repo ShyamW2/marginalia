@@ -4,19 +4,11 @@ import fs from "node:fs";
 import multer from "multer";
 import { getDb } from "./db.js";
 import { diagnoseNativeFailure, formatNativeFailure } from "./startupDiagnosis.js";
-import { resolveResourceDir } from "./paths.js";
+import { resolveResourceDir, UPLOADS_DIR } from "./paths.js";
 import { resolvePort } from "./port.js";
-import { resourcesRouter } from "./routes/resources.js";
-import { highlightsRouter } from "./routes/highlights.js";
-import { settingsRouter } from "./routes/settings.js";
-import { threadsRouter } from "./routes/threads.js";
-import { publishRouter } from "./routes/publish.js";
-import { notepadRouter } from "./routes/notepad.js";
-import { digestRouter } from "./routes/digest.js";
-import { providerProfilesRouter, providerRolesRouter } from "./routes/providerProfiles.js";
+import { apiRoutes } from "@marginalia/core/api/routes.js";
+import { mountRoutes } from "./http/expressAdapter.js";
 import { providerAuthRouter } from "./routes/providerAuth.js";
-import { usageRouter } from "./routes/usage.js";
-import { jobsRouter } from "./routes/jobs.js";
 import { audioRouter, castRouter, ttsRouter } from "./routes/audio.js";
 
 // M44 (DESKTOP.md §3.4): an explicit PORT is an operator's exact request —
@@ -73,21 +65,8 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true, softwareRendering: SOFTWARE_RENDERING });
 });
 
-app.use("/api/resources", resourcesRouter);
-app.use("/api/resources", publishRouter);
-app.use("/api/resources", digestRouter);
-app.use("/api/highlights", highlightsRouter);
-app.use("/api/settings", settingsRouter);
-app.use("/api/provider-profiles", providerProfilesRouter);
-app.use("/api/provider-roles", providerRolesRouter);
-app.use("/api/provider-auth", providerAuthRouter);
-app.use("/api/usage", usageRouter);
-app.use("/api/threads", threadsRouter);
-app.use("/api/notepad", notepadRouter);
-app.use("/api/jobs", jobsRouter);
-app.use("/api/resources", audioRouter);
-app.use("/api/audio", ttsRouter);
-app.use("/api/cast", castRouter);
+const desktopRoutes = [providerAuthRouter, audioRouter, ttsRouter, castRouter].flatMap((router) => router.routes);
+mountRoutes(app, [...apiRoutes, ...desktopRoutes], { db: getDb, uploadDir: UPLOADS_DIR });
 
 // Serve the built web app in production. In dev, Vite serves the web app on
 // its own port and proxies /api here — this branch is a no-op then.

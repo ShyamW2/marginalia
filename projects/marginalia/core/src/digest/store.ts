@@ -233,7 +233,7 @@ function rowToBookDigestSnapshot(row: BookDigestSnapshotRow): BookDigestSnapshot
 }
 
 /** M19.5 spoiler-safe book digest: the one cached bookmark-bounded reduce
- * for this resource (see routes/digest.ts for the lazy-regen trigger). */
+ * for this resource (see api/digest.ts for the lazy-regen trigger). */
 export function getBookDigestSnapshot(
   db: Db,
   resourceId: string,

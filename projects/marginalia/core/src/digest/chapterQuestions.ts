@@ -44,7 +44,7 @@ export function listChapterQuestions(db: Db, resourceId: string): ChapterQuestio
  * (resource, chapter), same upsert shape `putBrief` (thematicStore.ts) uses
  * for its own single-row-per-resource case. This function alone does not
  * defend the second-write case (M36 C1): the route
- * (routes/digest.ts's PUT handler) checks for a genuinely different existing
+ * (api/digest.ts's PUT handler) checks for a genuinely different existing
  * question and refuses with 409 before calling this, since overwriting here
  * would silently destroy the first question while leaving its `note`
  * attached to text that no longer exists. */

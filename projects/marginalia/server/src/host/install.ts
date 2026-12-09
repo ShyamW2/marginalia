@@ -12,4 +12,7 @@ setHost({
   secrets: dbSecrets,
   platform: { capabilities: () => ({ audio: true, cliProviders: true, vault: true }) },
   providers: nodeProviders,
+  // Imported on first use: loading the audio cache here would fix its directory
+  // before a test could point it somewhere else.
+  forgetResource: async (resourceId) => (await import("../audio/render.js")).deleteResourceAudioCache(resourceId),
 });

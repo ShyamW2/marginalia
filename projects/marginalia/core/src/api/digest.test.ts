@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createDb } from "../db.js";
+import { createDb } from "../../testing/db.js";
 import { buildDigestStatus } from "./digest.js";
 
 type Db = ReturnType<typeof createDb>;

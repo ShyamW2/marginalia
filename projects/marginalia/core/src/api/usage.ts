@@ -1,22 +1,20 @@
-import { Router } from "express";
+import { createRouter, json } from "./http.js";
+import type { Db } from "../platform/db.js";
 import type { RolePlanLimits, UsagePeriod } from "@marginalia/shared";
-import { getDb } from "../db.js";
 import {
   getLastDigestUsage,
   getLastUsageForRole,
   getUsageBreakdownSince,
   getUsageTotalsSince,
-} from "@marginalia/core/llm/usage.js";
-import { getProviderRoles } from "@marginalia/core/settings/providers.js";
-import { AnthropicProvider } from "../llm/anthropic.js";
-import { ClaudeAgentProvider } from "../llm/claudeAgent.js";
-import { OpenAICompatProvider } from "@marginalia/core/llm/openaiCompat.js";
+} from "../llm/usage.js";
+import { getProviderRoles } from "../settings/providers.js";
+import { buildProvider } from "../llm/provider.js";
 
-export const usageRouter: Router = Router();
+export const usageRouter = createRouter("/api/usage");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function period(db: ReturnType<typeof getDb>, sinceIso: string): UsagePeriod {
+function period(db: Db, sinceIso: string): UsagePeriod {
   const totals = getUsageTotalsSince(db, sinceIso);
   const breakdown = getUsageBreakdownSince(db, sinceIso);
   const provenances = new Set(breakdown.map((r) => r.provenance));
@@ -33,8 +31,7 @@ function period(db: ReturnType<typeof getDb>, sinceIso: string): UsagePeriod {
   };
 }
 
-usageRouter.get("/summary", async (_req, res) => {
-  const db = getDb();
+usageRouter.get("/summary", async (_request, { db }) => {
   const now = Date.now();
   const todayStart = new Date(now - (now % DAY_MS)).toISOString();
   const sevenDaysAgo = new Date(now - 7 * DAY_MS).toISOString();
@@ -68,23 +65,12 @@ usageRouter.get("/summary", async (_req, res) => {
       let windows: RolePlanLimits["windows"] = null;
       let contextTokens: number | null = null;
       try {
-        if (profile.provider === "claude-agent") {
-          const provider = new ClaudeAgentProvider(profile.claudeAgentModel);
-          contextTokens = provider.capabilities().contextTokens;
-          const limits = provider.planLimits ? await provider.planLimits() : null;
-          windows = limits?.windows ?? null;
-        } else if (profile.provider === "anthropic") {
-          const provider = new AnthropicProvider(profile.anthropicApiKey, profile.anthropicModel);
-          contextTokens = provider.capabilities().contextTokens;
-        } else if (profile.provider === "openai-compatible") {
-          const provider = new OpenAICompatProvider({
-            baseUrl: profile.openaiBaseUrl,
-            model: profile.openaiModel,
-            apiKey: profile.openaiApiKey,
-            contextTokens: profile.openaiContextTokens,
-          });
-          contextTokens = provider.capabilities().contextTokens;
-        }
+        // codex-cli is left out, as it always was: it reports no windows and
+        // its context size has never been shown here.
+        const provider = profile.provider === "codex-cli" ? undefined : buildProvider(profile)?.provider;
+        contextTokens = provider?.capabilities().contextTokens ?? null;
+        const limits = await provider?.planLimits?.();
+        windows = limits?.windows ?? null;
       } catch {
         windows = null;
       }
@@ -112,7 +98,7 @@ usageRouter.get("/summary", async (_req, res) => {
     }),
   );
 
-  res.json({
+  return json({
     today: period(db, todayStart),
     last7Days: period(db, sevenDaysAgo),
     lastDigest: lastDigestRow,

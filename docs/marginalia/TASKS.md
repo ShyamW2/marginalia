@@ -3842,13 +3842,16 @@ how, and what M52/M53 need to know: NOTES.md "M51"._
 
 ### M52 — iPad I3: Handlers, not Express (desktop only; no behaviour change)
 
-- [ ] Routes become `(Request) => Response` handlers; an Express adapter mounts them.
-- [ ] Streaming endpoints return `ReadableStream` bodies.
+- [x] Routes become `(Request) => Response` handlers; an Express adapter mounts them.
+- [x] Streaming endpoints return `ReadableStream` bodies.
 
-- [ ] **Verify:** run the acceptance below for real, on the app or device it names.
+- [x] **Verify:** run the acceptance below for real, on the app or device it names.
 
 _Acceptance: every existing route test passes through the adapter; a streamed thread, a
 streamed Define and a jobs stream behave exactly as before in the real app._
+
+_**Built 2026-12-09.** Handlers are in `core/api/`; audio and the CLI sign-ins stay in
+`server/routes/`. What was verified and how, and what M53 needs to know: NOTES.md "M52"._
 
 ### M53 — iPad I4: The iOS host (separate libraries)
 

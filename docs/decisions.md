@@ -3,6 +3,26 @@
 Short, dated entries. Newest first. Amend CLAUDE.md's "Settled decisions" when one of
 these changes the rules.
 
+## 2026-12-09 (M52) — handlers live in `core/api/`; the host matches, stages and serves
+
+IPAD.md §3.3, built. The choices M53 would otherwise re-decide:
+
+- **A handler is `(request, { db, params, upload })`.** The `Request`/`Response` pair is
+  web-standard. The second argument is what only a host can supply. A route table is plain
+  data (`core/api/routes.ts`).
+- **Express still does the matching, the JSON limits and the file serving on desktop.** One
+  catch-all that matched paths in `core/` was rejected: it would have changed trailing-slash,
+  case, OPTIONS and 404 behaviour for no desktop gain. So `core/` has no path matcher yet, and
+  the iOS host brings one.
+- **A file is a `Response` the host may serve by location** (`fileResponse`). Express uses
+  `sendFile`, so ranges and conditional requests are what they were.
+- **An upload is staged by the host before the handler runs.** `request.formData()` would hold
+  a 200MB import in memory, which M46 removed.
+- **Audio and CLI sign-in stay in `server/`**, as handlers of the same shape. They are
+  desktop-only (IPAD.md §4), so on iOS they are not registered rather than refused.
+- **The host seam gained two members:** `Hash.sha256FileHex` (identify an upload without
+  reading it into memory) and `forgetResource` (the desktop's audio cache).
+
 ## 2026-12-09 (M50.5 B3b) — a touch selection carries over the page by a tap, not a dwell
 
 - **The ring is a button on touch.** When a touch selection's moving end (its focus) reaches

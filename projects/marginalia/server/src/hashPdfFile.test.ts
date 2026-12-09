@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { hashPdfBuffer } from "@marginalia/core/library/importPdf.js";
-import { hashPdfFile } from "./hashPdfFile.js";
+import { hashPdfBuffer, hashPdfFile } from "@marginalia/core/library/importPdf.js";
 
 // M46 (DESKTOP.md §4.3): the upload route hashes off disk, not off an
 // already-in-memory buffer — this is the one place that formula has to stay

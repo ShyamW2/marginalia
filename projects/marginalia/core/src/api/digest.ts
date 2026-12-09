@@ -1,4 +1,5 @@
-import { Router } from "express";
+import { createRouter, json, readJson, queryParam } from "./http.js";
+import type { Db } from "../platform/db.js";
 import {
   CreateChapterAnchorBodySchema,
   DigestStatusSchema,
@@ -15,24 +16,23 @@ import {
   type DigestStatus,
   type ThematicStatus,
 } from "@marginalia/shared";
-import { getDb } from "../db.js";
-import { getReadingPosition, getResourceById, getResourceTextSections } from "@marginalia/core/library/store.js";
-import { getProvider, LLMError } from "@marginalia/core/llm/provider.js";
-import { sectionLabel, sectionRangeUiLabel } from "@marginalia/core/llm/context.js";
-import { getRawSettings } from "@marginalia/core/settings/store.js";
-import { estimateDigestRun, refreshBookDigestSnapshotInBackground, runDigest } from "@marginalia/core/digest/build.js";
-import { runThematicDigest } from "@marginalia/core/digest/thematicBuild.js";
-import { runThemeTagging } from "@marginalia/core/digest/themeTagging.js";
-import { runThemeDistillation } from "@marginalia/core/digest/themeDistillation.js";
-import { listBookThemes } from "@marginalia/core/digest/canonicalThemes.js";
-import { chapterStartAnchor, locateQuoteAnchor } from "@marginalia/core/digest/chapterAnchor.js";
-import { writeDigestMarkdown, renderDigestMarkdown } from "@marginalia/core/digest/markdown.js";
+import { getReadingPosition, getResourceById, getResourceTextSections } from "../library/store.js";
+import { getProvider, LLMError } from "../llm/provider.js";
+import { sectionLabel, sectionRangeUiLabel } from "../llm/context.js";
+import { getRawSettings } from "../settings/store.js";
+import { estimateDigestRun, refreshBookDigestSnapshotInBackground, runDigest } from "../digest/build.js";
+import { runThematicDigest } from "../digest/thematicBuild.js";
+import { runThemeTagging } from "../digest/themeTagging.js";
+import { runThemeDistillation } from "../digest/themeDistillation.js";
+import { listBookThemes } from "../digest/canonicalThemes.js";
+import { chapterStartAnchor, locateQuoteAnchor } from "../digest/chapterAnchor.js";
+import { writeDigestMarkdown, renderDigestMarkdown } from "../digest/markdown.js";
 import {
   getBookDigest,
   getBookDigestSnapshot,
   getDigestRun,
   listChapterDigests,
-} from "@marginalia/core/digest/store.js";
+} from "../digest/store.js";
 import {
   getBrief,
   getThematicRun,
@@ -40,26 +40,26 @@ import {
   isThematicStale,
   listThematicDigests,
   putBrief,
-} from "@marginalia/core/digest/thematicStore.js";
+} from "../digest/thematicStore.js";
 import {
   getStoredContextLadderDepth,
   resolveContextLadderDepth,
   setContextLadderDepth,
-} from "@marginalia/core/digest/ladder.js";
-import { getLookahead, setLookahead } from "@marginalia/core/digest/lookahead.js";
-import { getShowThematicQuotes, setShowThematicQuotes } from "@marginalia/core/digest/thematicQuoteVisibility.js";
-import { isChapterVisible } from "@marginalia/core/digest/visibility.js";
-import { createHighlight, findHighlightByExact, type AnchorSource } from "@marginalia/core/annotations/highlights.js";
+} from "../digest/ladder.js";
+import { getLookahead, setLookahead } from "../digest/lookahead.js";
+import { getShowThematicQuotes, setShowThematicQuotes } from "../digest/thematicQuoteVisibility.js";
+import { isChapterVisible } from "../digest/visibility.js";
+import { createHighlight, findHighlightByExact, type AnchorSource } from "../annotations/highlights.js";
 import {
   getChapterQuestion,
   listChapterQuestions,
   seedChapterQuestionIfAbsent,
   setChapterQuestionNote,
   upsertChapterQuestion,
-} from "@marginalia/core/digest/chapterQuestions.js";
-import { startJob } from "@marginalia/core/jobs/registry.js";
+} from "../digest/chapterQuestions.js";
+import { startJob } from "../jobs/registry.js";
 
-export const digestRouter: Router = Router();
+export const digestRouter = createRouter("/api/resources");
 
 /** `?reveal=0,3,5` — spine indices the reader has explicitly revealed this
  * session (client-tracked; never persisted server-side — "revealing is
@@ -75,7 +75,7 @@ function parseRevealedIndices(raw: unknown): Set<number> {
 }
 
 export function buildDigestStatus(
-  db: ReturnType<typeof getDb>,
+  db: Db,
   resourceId: string,
   revealedSpineIndices: Set<number>,
   revealBook: boolean,
@@ -183,12 +183,10 @@ export function buildDigestStatus(
   };
 }
 
-digestRouter.get("/:id/digest", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.get("/:id/digest", (request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
   const bookmarkSpineIndex = getReadingPosition(db, resource.id)?.spineIndex ?? -1;
   // M29 (decisions.md 2026-08-22): fire-and-forget, not awaited — see
@@ -199,39 +197,33 @@ digestRouter.get("/:id/digest", (req, res) => {
   const provider = getProvider(db, "digest", "digest", resource.id);
   refreshBookDigestSnapshotInBackground(db, provider, resource, bookmarkSpineIndex);
 
-  const revealed = parseRevealedIndices(req.query.reveal);
-  const revealBook = req.query.revealBook === "1" || req.query.revealBook === "true";
-  res.json(DigestStatusSchema.parse(buildDigestStatus(db, resource.id, revealed, revealBook)));
+  const revealed = parseRevealedIndices(queryParam(request, "reveal"));
+  const revealBook = queryParam(request, "revealBook") === "1" || queryParam(request, "revealBook") === "true";
+  return json(DigestStatusSchema.parse(buildDigestStatus(db, resource.id, revealed, revealBook)));
 });
 
-digestRouter.get("/:id/digest/markdown", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.get("/:id/digest/markdown", (_request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  res.json({ content: renderDigestMarkdown(db, resource) });
+  return json({ content: renderDigestMarkdown(db, resource) });
 });
 
-digestRouter.get("/:id/digest/preflight", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.get("/:id/digest/preflight", async (request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  const spineStart = Number(req.query.start ?? 0);
-  const spineEnd = Number(req.query.end ?? 0);
+  const spineStart = Number(queryParam(request, "start") ?? 0);
+  const spineEnd = Number(queryParam(request, "end") ?? 0);
   if (!Number.isInteger(spineStart) || !Number.isInteger(spineEnd) || spineStart > spineEnd) {
-    res.status(400).json({ error: "invalid_range" });
-    return;
+    return json({ error: "invalid_range" }, 400);
   }
 
   const provider = getProvider(db, "digest", "digest", resource.id);
   if (!provider) {
-    res.status(400).json({ error: "provider_unconfigured" });
-    return;
+    return json({ error: "provider_unconfigured" }, 400);
   }
   const sections = getResourceTextSections(db, resource.id);
   const preflight = estimateDigestRun(sections, spineStart, spineEnd, provider.capabilities().contextTokens);
@@ -240,42 +232,31 @@ digestRouter.get("/:id/digest/preflight", (req, res) => {
 
   // Best-effort — planLimits() is opportunistic and provider-specific (only
   // claude-agent implements it); never block the preflight response on it.
-  const respond = (planLimits: Awaited<ReturnType<NonNullable<typeof provider.planLimits>>> | null) => {
-    res.json({
-      ...preflight,
-      tokenBudgetExceeded,
-      planLimits,
-    });
-  };
-  if (provider.planLimits) {
-    provider.planLimits().then(respond).catch(() => respond(null));
-  } else {
-    respond(null);
-  }
+  const planLimits = provider.planLimits ? await provider.planLimits().catch(() => null) : null;
+  return json({
+    ...preflight,
+    tokenBudgetExceeded,
+    planLimits,
+  });
 });
 
-digestRouter.post("/:id/digest", async (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.post("/:id/digest", async (request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  const parsed = StartDigestBodySchema.safeParse(req.body);
+  const parsed = StartDigestBodySchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    res.status(400).json({ error: "invalid_body" });
-    return;
+    return json({ error: "invalid_body" }, 400);
   }
   const { spineStart, spineEnd } = parsed.data;
   if (spineStart > spineEnd) {
-    res.status(400).json({ error: "invalid_range" });
-    return;
+    return json({ error: "invalid_range" }, 400);
   }
 
   const provider = getProvider(db, "digest", "digest", resource.id);
   if (!provider) {
-    res.status(400).json({ error: "provider_unconfigured" });
-    return;
+    return json({ error: "provider_unconfigured" }, 400);
   }
 
   const sections = getResourceTextSections(db, resource.id);
@@ -283,8 +264,7 @@ digestRouter.post("/:id/digest", async (req, res) => {
   if (digestTokenBudget > 0) {
     const preflight = estimateDigestRun(sections, spineStart, spineEnd, provider.capabilities().contextTokens);
     if (preflight.estimatedInputTokens > digestTokenBudget) {
-      res.status(400).json({ error: "digest_token_budget_exceeded" });
-      return;
+      return json({ error: "digest_token_budget_exceeded" }, 400);
     }
   }
 
@@ -316,129 +296,109 @@ digestRouter.post("/:id/digest", async (req, res) => {
     },
     sectionRangeUiLabel(sections, spineStart, spineEnd, resource.metadata.chapterTitles),
   );
-  res.status(202).json({ jobId: job.id });
+  return json({ jobId: job.id }, 202);
 });
 
-digestRouter.get("/:id/context-ladder", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.get("/:id/context-ladder", (_request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
   const hasBookDigest = Boolean(getBookDigest(db, resource.id));
-  res.json({
+  return json({
     depth: resolveContextLadderDepth(db, resource.id, hasBookDigest),
     explicit: getStoredContextLadderDepth(db, resource.id) !== null,
   });
 });
 
-digestRouter.put("/:id/context-ladder", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.put("/:id/context-ladder", async (request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  const parsed = UpdateContextLadderBodySchema.safeParse(req.body);
+  const parsed = UpdateContextLadderBodySchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    res.status(400).json({ error: "invalid_body" });
-    return;
+    return json({ error: "invalid_body" }, 400);
   }
   setContextLadderDepth(db, resource.id, parsed.data.depth);
-  res.json({ depth: parsed.data.depth });
+  return json({ depth: parsed.data.depth });
 });
 
 // M34 §B5/§B6: the lookahead/spoilers toggle — independent of the depth
 // above (settled decision 8's amendment: "two questions", not folded into
 // ContextLadderDepth).
-digestRouter.get("/:id/lookahead", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.get("/:id/lookahead", (_request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  res.json({ enabled: getLookahead(db, resource.id) });
+  return json({ enabled: getLookahead(db, resource.id) });
 });
 
-digestRouter.put("/:id/lookahead", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.put("/:id/lookahead", async (request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  const parsed = UpdateLookaheadBodySchema.safeParse(req.body);
+  const parsed = UpdateLookaheadBodySchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    res.status(400).json({ error: "invalid_body" });
-    return;
+    return json({ error: "invalid_body" }, 400);
   }
   setLookahead(db, resource.id, parsed.data.enabled);
-  res.json({ enabled: parsed.data.enabled });
+  return json({ enabled: parsed.data.enabled });
 });
 
 // M35 §C7: the thematic-quotes show/hide toggle — same GET/PUT shape as
 // lookahead above, independent of it and of everything else on this table.
-digestRouter.get("/:id/show-thematic-quotes", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.get("/:id/show-thematic-quotes", (_request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  res.json({ enabled: getShowThematicQuotes(db, resource.id) });
+  return json({ enabled: getShowThematicQuotes(db, resource.id) });
 });
 
-digestRouter.put("/:id/show-thematic-quotes", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.put("/:id/show-thematic-quotes", async (request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  const parsed = UpdateShowThematicQuotesBodySchema.safeParse(req.body);
+  const parsed = UpdateShowThematicQuotesBodySchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    res.status(400).json({ error: "invalid_body" });
-    return;
+    return json({ error: "invalid_body" }, 400);
   }
   setShowThematicQuotes(db, resource.id, parsed.data.enabled);
-  res.json({ enabled: parsed.data.enabled });
+  return json({ enabled: parsed.data.enabled });
 });
 
 // ---------------------------------------------------------------------------
 // M19.5 — reader briefs & the thematic layer
 // ---------------------------------------------------------------------------
 
-digestRouter.get("/:id/brief", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.get("/:id/brief", (_request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
   const brief = getBrief(db, resource.id);
-  res.json({ text: brief.text, updatedAt: brief.updatedAt });
+  return json({ text: brief.text, updatedAt: brief.updatedAt });
 });
 
-digestRouter.put("/:id/brief", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.put("/:id/brief", async (request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  const parsed = UpdateBriefBodySchema.safeParse(req.body);
+  const parsed = UpdateBriefBodySchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    res.status(400).json({ error: "invalid_body" });
-    return;
+    return json({ error: "invalid_body" }, 400);
   }
   const brief = putBrief(db, resource.id, parsed.data.text);
-  res.json({ text: brief.text, updatedAt: brief.updatedAt });
+  return json({ text: brief.text, updatedAt: brief.updatedAt });
 });
 
 function buildThematicStatus(
-  db: ReturnType<typeof getDb>,
+  db: Db,
   resourceId: string,
   revealedSpineIndices: Set<number>,
 ): ThematicStatus {
@@ -504,39 +464,32 @@ function buildThematicStatus(
   };
 }
 
-digestRouter.get("/:id/thematic", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.get("/:id/thematic", (request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  const revealed = parseRevealedIndices(req.query.reveal);
-  res.json(ThematicStatusSchema.parse(buildThematicStatus(db, resource.id, revealed)));
+  const revealed = parseRevealedIndices(queryParam(request, "reveal"));
+  return json(ThematicStatusSchema.parse(buildThematicStatus(db, resource.id, revealed)));
 });
 
-digestRouter.post("/:id/thematic", async (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.post("/:id/thematic", async (request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  const parsed = StartThematicDigestBodySchema.safeParse(req.body);
+  const parsed = StartThematicDigestBodySchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    res.status(400).json({ error: "invalid_body" });
-    return;
+    return json({ error: "invalid_body" }, 400);
   }
   const { spineStart, spineEnd, mode } = parsed.data;
   if (spineStart > spineEnd) {
-    res.status(400).json({ error: "invalid_range" });
-    return;
+    return json({ error: "invalid_range" }, 400);
   }
 
   const provider = getProvider(db, "digest", "thematic", resource.id);
   if (!provider) {
-    res.status(400).json({ error: "provider_unconfigured" });
-    return;
+    return json({ error: "provider_unconfigured" }, 400);
   }
 
   const sections = getResourceTextSections(db, resource.id);
@@ -575,7 +528,7 @@ digestRouter.post("/:id/thematic", async (req, res) => {
       ? `${sectionRangeUiLabel(sections, spineStart, spineEnd, resource.metadata.chapterTitles)} (full re-read)`
       : sectionRangeUiLabel(sections, spineStart, spineEnd, resource.metadata.chapterTitles),
   );
-  res.status(202).json({ jobId: job.id });
+  return json({ jobId: job.id }, 202);
 });
 
 /**
@@ -601,23 +554,19 @@ digestRouter.post("/:id/thematic", async (req, res) => {
  * so it keeps going straight to `chapterStartAnchor` exactly as before.
  * Conflating the two would break "click a band, land at the chapter start."
  */
-digestRouter.post("/:id/chapter-anchor", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.post("/:id/chapter-anchor", async (request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  const parsed = CreateChapterAnchorBodySchema.safeParse(req.body);
+  const parsed = CreateChapterAnchorBodySchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    res.status(400).json({ error: "invalid_body" });
-    return;
+    return json({ error: "invalid_body" }, 400);
   }
   const { spineIndex, quote, text } = parsed.data;
   const section = getResourceTextSections(db, resource.id).find((s) => s.spineIndex === spineIndex);
   if (!section) {
-    res.status(404).json({ error: "chapter_not_found" });
-    return;
+    return json({ error: "chapter_not_found" }, 404);
   }
 
   const hasQuote = quote.trim().length > 0;
@@ -627,8 +576,7 @@ digestRouter.post("/:id/chapter-anchor", (req, res) => {
   // not a highlight.
   if (hasQuote && !located) {
     const chapterQuestion = seedChapterQuestionIfAbsent(db, resource.id, spineIndex, text);
-    res.status(200).json({ highlight: null, chapterQuestion });
-    return;
+    return json({ highlight: null, chapterQuestion }, 200);
   }
 
   // M34 §0a: which anchor a highlight got — 'quote' when a real quote
@@ -639,8 +587,7 @@ digestRouter.post("/:id/chapter-anchor", (req, res) => {
   const anchorSource: AnchorSource = located ? "quote" : "chapter_start";
   const existing = findHighlightByExact(db, resource.id, spineIndex, anchor.exact);
   if (existing) {
-    res.json({ highlight: existing, chapterQuestion: null });
-    return;
+    return json({ highlight: existing, chapterQuestion: null });
   }
 
   const highlight = createHighlight(db, {
@@ -660,39 +607,33 @@ digestRouter.post("/:id/chapter-anchor", (req, res) => {
     offset: anchor.offset,
     length: anchor.length,
   });
-  res.status(201).json({ highlight, chapterQuestion: null });
+  return json({ highlight, chapterQuestion: null }, 201);
 });
 
 // ---------------------------------------------------------------------------
 // M32 B — a chapter-level question of your own (no passage to anchor to)
 // ---------------------------------------------------------------------------
 
-digestRouter.get("/:id/chapter-questions", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.get("/:id/chapter-questions", (_request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  res.json({ questions: listChapterQuestions(db, resource.id) });
+  return json({ questions: listChapterQuestions(db, resource.id) });
 });
 
-digestRouter.put("/:id/chapter-questions/:spineIndex", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.put("/:id/chapter-questions/:spineIndex", async (request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  const spineIndex = Number(req.params.spineIndex);
+  const spineIndex = Number(params.spineIndex);
   if (!Number.isInteger(spineIndex) || spineIndex < 0) {
-    res.status(400).json({ error: "invalid_spine_index" });
-    return;
+    return json({ error: "invalid_spine_index" }, 400);
   }
-  const parsed = UpsertChapterQuestionBodySchema.safeParse(req.body);
+  const parsed = UpsertChapterQuestionBodySchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    res.status(400).json({ error: "invalid_body" });
-    return;
+    return json({ error: "invalid_body" }, 400);
   }
   // M36 C1, found reading M32's code: this row is one-per-chapter and its
   // `note` is keyed to whatever `question` currently sits in it — clobbering
@@ -702,35 +643,29 @@ digestRouter.put("/:id/chapter-questions/:spineIndex", (req, res) => {
   // is not a conflict.
   const existing = getChapterQuestion(db, resource.id, spineIndex);
   if (existing && existing.question !== parsed.data.question) {
-    res.status(409).json({ error: "chapter_question_exists", existing });
-    return;
+    return json({ error: "chapter_question_exists", existing }, 409);
   }
-  res.json(upsertChapterQuestion(db, resource.id, spineIndex, parsed.data.question));
+  return json(upsertChapterQuestion(db, resource.id, spineIndex, parsed.data.question));
 });
 
-digestRouter.put("/:id/chapter-questions/:spineIndex/note", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.put("/:id/chapter-questions/:spineIndex/note", async (request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  const spineIndex = Number(req.params.spineIndex);
+  const spineIndex = Number(params.spineIndex);
   if (!Number.isInteger(spineIndex) || spineIndex < 0) {
-    res.status(400).json({ error: "invalid_spine_index" });
-    return;
+    return json({ error: "invalid_spine_index" }, 400);
   }
-  const parsed = UpdateChapterQuestionNoteBodySchema.safeParse(req.body);
+  const parsed = UpdateChapterQuestionNoteBodySchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    res.status(400).json({ error: "invalid_body" });
-    return;
+    return json({ error: "invalid_body" }, 400);
   }
   if (!getChapterQuestion(db, resource.id, spineIndex)) {
-    res.status(404).json({ error: "chapter_question_not_found" });
-    return;
+    return json({ error: "chapter_question_not_found" }, 404);
   }
   setChapterQuestionNote(db, resource.id, spineIndex, parsed.data.note);
-  res.json(getChapterQuestion(db, resource.id, spineIndex));
+  return json(getChapterQuestion(db, resource.id, spineIndex));
 });
 
 /**
@@ -740,18 +675,15 @@ digestRouter.put("/:id/chapter-questions/:spineIndex/note", (req, res) => {
  * thematic layer yet rather than an error — there's simply nothing to tag
  * against.
  */
-digestRouter.post("/:id/theme-tagging", async (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.post("/:id/theme-tagging", async (_request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
 
   const provider = getProvider(db, "digest", "extract", resource.id);
   if (!provider) {
-    res.status(400).json({ error: "provider_unconfigured" });
-    return;
+    return json({ error: "provider_unconfigured" }, 400);
   }
 
   const job = startJob("theme-tagging", resource.id, resource.title, async (signal, reportProgress) => {
@@ -770,7 +702,7 @@ digestRouter.post("/:id/theme-tagging", async (req, res) => {
       throw err;
     }
   });
-  res.status(202).json({ jobId: job.id });
+  return json({ jobId: job.id }, 202);
 });
 
 /**
@@ -781,14 +713,12 @@ digestRouter.post("/:id/theme-tagging", async (req, res) => {
  * digest page can show the result of a distillation run without pulling in
  * the whole scan payload.
  */
-digestRouter.get("/:id/theme-distillation", (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.get("/:id/theme-distillation", (_request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
-  res.json({ bookThemes: listBookThemes(db, resource.id) });
+  return json({ bookThemes: listBookThemes(db, resource.id) });
 });
 
 /**
@@ -798,18 +728,15 @@ digestRouter.get("/:id/theme-distillation", (req, res) => {
  * has a thematic layer yet, same "nothing to do, not an error" shape as
  * theme-tagging above.
  */
-digestRouter.post("/:id/theme-distillation", async (req, res) => {
-  const db = getDb();
-  const resource = getResourceById(db, req.params.id);
+digestRouter.post("/:id/theme-distillation", async (_request, { db, params }) => {
+  const resource = getResourceById(db, params.id);
   if (!resource) {
-    res.status(404).json({ error: "resource_not_found" });
-    return;
+    return json({ error: "resource_not_found" }, 404);
   }
 
   const provider = getProvider(db, "digest", "theme-distillation", resource.id);
   if (!provider) {
-    res.status(400).json({ error: "provider_unconfigured" });
-    return;
+    return json({ error: "provider_unconfigured" }, 400);
   }
 
   const job = startJob(
@@ -831,5 +758,5 @@ digestRouter.post("/:id/theme-distillation", async (req, res) => {
       }
     },
   );
-  res.status(202).json({ jobId: job.id });
+  return json({ jobId: job.id }, 202);
 });
