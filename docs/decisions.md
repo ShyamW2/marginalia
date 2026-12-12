@@ -3,6 +3,35 @@
 Short, dated entries. Newest first. Amend CLAUDE.md's "Settled decisions" when one of
 these changes the rules.
 
+## 2026-12-13 — Device feedback comes before sync: M56–M62 scheduled, M55 postponed
+
+The operator used the iOS app for 30–40 minutes, listed what to improve, and ranked the app
+experience above sync. M55 now waits until M56–M62 close (TASKS.md "Device-feedback arc").
+The Developer account is paid for after this arc, not before it. What was decided while
+scoping the arc:
+
+- **Fullscreen is a host capability.** `WKWebView` doesn't enable element fullscreen. On the
+  iPad the button was therefore only ever an in-page relayout, and the relayout is what
+  crashes. Where `fullscreen` is false, the button turns on focus mode: marks hidden, layout
+  unchanged. The operator asked for that mode, and their planned immersive chrome is what
+  will give the reading area more room.
+- **The open highlight is painted behind the glyphs**, with the CSS Custom Highlight API
+  inside the section iframe, *if* M56's diagnostic confirms the cause. The suspected cause:
+  WebKit doesn't blend the parent SVG pane over the iframe. The operator wants a strong
+  colour *and* legible text, and only painting behind the glyphs gives both. Resting marks
+  stay in SVG.
+- **Keycaps show on fine-pointer-only hosts, or once a physical key has been pressed.** No
+  web API reports a keyboard, and a keypress outside a text field is proof of one.
+- **A turn commits on position or on velocity.** One rule serves the curl, the slide and the
+  scrubbed close in M59.
+- **"Use Metal" is already true.** WebKit's WebGL runs on ANGLE's Metal backend. The costs
+  found in the turn are elsewhere: a capture made at the start of each gesture, and a 1.5×
+  capture scale on a 2× screen. Both were found by reading the code.
+- **Margins become continuous, in steps.** This replaces the four presets, at the operator's
+  request. It lands after the half-line clipping bug is fixed (M56), not before.
+- **Not decided here: the immersive reader chrome** (ribbons that appear on a tap and float
+  over the page). It goes to a Claude design session. Nothing in M56–M62 constrains it.
+
 ## 2026-12-09 (M53, later) — `chatgpt-signin` is built on the local-app flow, not a registered client
 
 The earlier entry below blocked `chatgpt-signin` on a pre-registered OpenAI client and a

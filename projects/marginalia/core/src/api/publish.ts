@@ -33,6 +33,9 @@ publishRouter.post("/:id/publish", async (_request, { db, params }) => {
     }
     // eslint-disable-next-line no-console
     console.error("[publish]", err);
-    return json({ error: "publish_failed" }, 500);
+    // The reason travels with the code (M54): on the iPad this log is in a
+    // Worker's console nobody is watching, and "Publish failed." alone left a
+    // device failure undiagnosable.
+    return json({ error: "publish_failed", detail: err instanceof Error ? err.message : String(err) }, 500);
   }
 });

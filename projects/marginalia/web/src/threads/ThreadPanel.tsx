@@ -31,6 +31,7 @@ import {
   updateHighlightTags,
 } from "../highlights/highlightMeta.js";
 import { clampPanelOffset, panelTiltDeg } from "./panelGeometry.js";
+import { keyboardLift, visibleStrip } from "./keyboardFit.js";
 import { renderMarkdown } from "./markdown.js";
 import { streamThread } from "./streamThread.js";
 import { fetchThreadAnchors } from "./threadAnchorsApi.js";
@@ -299,6 +300,62 @@ export function ThreadPanel({
     return () => cancelAnimationFrame(frame);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quoteExpanded]);
+
+  // M54: clear of the on-screen keyboard (keyboardFit.ts). While a field in
+  // the panel has focus and the keyboard is up, the panel caps its height to
+  // the strip above the keyboard and moves (through `top`, never the persisted
+  // drag offset) until its whole box, quote included, is in that strip. Off the
+  // touch keyboard this never engages: visibleStrip is null.
+  const [keyboardFit, setKeyboardFit] = useState<{ lift: number; maxHeight: number } | null>(null);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const panel = panelRef.current;
+    if (!viewport || !panel) return;
+    let frame = 0;
+    const measure = () => {
+      const boundsEl = appBoundsRef.current;
+      const active = document.activeElement;
+      const editing =
+        !!boundsEl &&
+        !!active &&
+        panel.contains(active) &&
+        (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement);
+      const strip = editing ? visibleStrip(viewport, window.innerHeight, boundsEl.getBoundingClientRect()) : null;
+      if (!strip) {
+        setKeyboardFit(null);
+        return;
+      }
+      const maxHeight = Math.round(strip.bottom - strip.top);
+      // Cap first, so the height measured is the capped one; the render that
+      // follows sets the same value through the style prop.
+      panel.style.maxHeight = `${maxHeight}px`;
+      const rect = panel.getBoundingClientRect();
+      setKeyboardFit((prev) => {
+        const lift = Math.round(keyboardLift(rect.top - (prev?.lift ?? 0), rect.height, strip));
+        return prev && prev.lift === lift && prev.maxHeight === maxHeight ? prev : { lift, maxHeight };
+      });
+    };
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    // The panel grows as an answer streams in, so its size is watched too.
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+    resize?.observe(panel);
+    viewport.addEventListener("resize", schedule);
+    viewport.addEventListener("scroll", schedule);
+    document.addEventListener("focusin", schedule);
+    document.addEventListener("focusout", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      resize?.disconnect();
+      viewport.removeEventListener("resize", schedule);
+      viewport.removeEventListener("scroll", schedule);
+      document.removeEventListener("focusin", schedule);
+      document.removeEventListener("focusout", schedule);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function handleHeaderPointerDown(event: React.PointerEvent<HTMLDivElement>) {
     // The close button lives in the same header strip — a pointerdown there
@@ -702,7 +759,7 @@ export function ThreadPanel({
       ref={panelRef}
       className={`${styles.panel} ${styles[highlightKind]}`}
       style={{
-        top,
+        top: top + (keyboardFit?.lift ?? 0),
         x: dragX,
         y: dragY,
         rotate: tiltDeg,
@@ -714,7 +771,7 @@ export function ThreadPanel({
         // undefined/"none" let those CSS defaults show through until then.
         width: size?.width,
         height: size?.height,
-        maxHeight: size ? "none" : undefined,
+        maxHeight: keyboardFit ? keyboardFit.maxHeight : size ? "none" : undefined,
       }}
       role="dialog"
       aria-label="Ask about this passage"

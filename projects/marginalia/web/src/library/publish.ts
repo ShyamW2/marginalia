@@ -4,7 +4,7 @@ export type PublishOutcome =
   | { ok: true; result: PublishResult }
   | { ok: false; message: string };
 
-function errorMessage(code: string | undefined): string {
+function errorMessage(code: string | undefined, detail?: string): string {
   switch (code) {
     case "vault_path_unset":
       return "Set a vault path in Settings first.";
@@ -21,7 +21,7 @@ function errorMessage(code: string | undefined): string {
     case "extract_parse_failed":
       return "The model's response couldn't be parsed — try again.";
     default:
-      return "Publish failed.";
+      return detail ? `Publish failed: ${detail}` : "Publish failed.";
   }
 }
 
@@ -38,9 +38,9 @@ export function formatPublishSummary(result: PublishResult): string {
 export async function runPublish(resourceId: string): Promise<PublishOutcome> {
   try {
     const res = await fetch(`/api/resources/${resourceId}/publish`, { method: "POST" });
-    const body = (await res.json().catch(() => ({}))) as { error?: string } & Partial<PublishResult>;
+    const body = (await res.json().catch(() => ({}))) as { error?: string; detail?: string } & Partial<PublishResult>;
     if (!res.ok) {
-      return { ok: false, message: errorMessage(body.error) };
+      return { ok: false, message: errorMessage(body.error, body.detail) };
     }
     return { ok: true, result: body as PublishResult };
   } catch {

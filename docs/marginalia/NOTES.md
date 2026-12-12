@@ -11446,3 +11446,43 @@ to a picked vault folder (RUNBOOK step 7) was not reported. It moves to M54's de
 **Left for the device:** RUNBOOK M54 steps 1–10, covering the keyboard, the floors, WebGL
 memory, the hidden states and the vault publish carried from M53.
 
+
+### M54 — the operator's long device session — 2026-12-10
+
+About 25 minutes in the app: reading, Stage Manager window resizing (fine), then a few minutes
+of publishing and asking.
+
+**The keyboard hid the annotation's composer, or its quote.** Sometimes WebKit panned the page
+when the composer took focus, and sometimes it didn't. When it didn't, the textarea stayed under
+the keyboard. When it did, it revealed only the field, and the quote scrolled off the top.
+→ `threads/keyboardFit.ts`: while a field in the panel has focus and `visualViewport` has lost
+≥120 px (a touch keyboard, not a hardware keyboard's bar), the panel caps its `max-height` to the
+visible strip, so `.messages` shrinks, and moves through `top` until its whole box is inside.
+It reads `visualViewport.offsetTop`, so it is right whether WebKit panned or not. The lift never
+touches the persisted drag offset. *Unverified on the device.*
+
+**Publish failed every time, to the picked vault.** *Cause, found once the detail showed:*
+"Path escapes the vault folder", from `VaultPlugin.within`. It compared `standardizedFileURL`
+paths, and standardizing strips a leading `/private` **only if the result exists on disk**. The
+folder, which exists, became `/var/mobile/…`. A note not yet written stayed
+`/private/var/mobile/…`. So every new file failed the prefix check, local and iCloud alike. →
+The check is now lexical: refuse a leading `/`, `..` or `.` component, then append the components
+to the root. Simulator build passes; re-run on the device. *The notes from before the cause was
+known:* It is not diagnosable from the code: the
+`vault:/` paths, `resolveWithin`, the ENOENT round trip (Swift reject code → `boot.ts` →
+`pageCalls`) and the `Concepts/` listing all check out by reading. The route sends every
+non-`LLMError` to a bare `publish_failed`, and its `console.error` goes to the **Worker's**
+console. → Both publish routes now return `detail` (the error's message), and both toasts show
+it: "Publish failed: <reason>". The next device run names the cause. *Suspects, in order:* a
+concept note that iCloud has evicted (`read` of a not-downloaded file throws, and
+`appendMention` does not catch it); the security scope not covering `createDirectory` for a new
+`Books/` folder; a non-`LLMError` thrown by the Gemini path during extraction.
+
+**Memory: 1.34 GB peak, 1.26 GB held at the end.** The reading baseline was ~750 MB for 20
+minutes, flat after an early drop. During the publish and ask minutes it stepped up: JS
++~230 MB, to 562 MB peak, and Page +~350 MB, and **neither came back down**. Core keeps no
+in-process cache of book text that would explain this. One Full-context request is a few MB of
+string, not hundreds. So it is unattributed. → The next run takes a Web Inspector **JavaScript
+Allocations** snapshot before and after one publish, on the page target *and* the Worker
+target, and says which side grew. The device has 5.7 GB. WebContent's jetsam limit is not
+known, so a reload at ~1.5–2 GB is a live risk.
