@@ -11532,14 +11532,34 @@ Playwright's macOS WebKit can't send touch moves. *For the device:* does it fail
 section or only on some, and does a swipe started on the page's blank margin (the `.stage`
 handler) turn when one started on text (the section document's handler) does not?
 
-**PDF scrolling view (item 5): not reproduced, and the request conflicts with the spec.** In both
-scrolling views (reflowed "continuous scroll", and "original PDF") the percentages move under
-the wheel, in Chromium and in WebKit. Only the reflowed scroll view *has* a chapter percentage
-("N% of chapter"), so that is the one the operator saw at 0%. *Hypothesis for the device,
-unverified:* touch scrolling there scrolls the section iframe's own document instead of
-epub.js's container, which is what `readScrollGeometry` measures and what fires `relocated`.
-*Device check:* in Web Inspector, after a scroll, read `scrollTop` on `.epub-container` and on
-the iframe's `document.scrollingElement`. The other half, "page numbers show", contradicts
-PDF.md §7.4: the scrolled flow has `pageNumbers: false` by design. The native pane's slot is
-empty too ("| 92%"), and there a PDF page number would be natural. *Undecided:* which view the
-item means.
+**PDF scrolling view (item 5): a finger could not scroll it.** The operator confirmed the
+reflowed "continuous scroll" view is the one meant. On the desktop the wheel scrolled it and
+both percentages moved, which is why it didn't reproduce at first. Touch was never tried. With
+Chromium's touch gestures (`Input.synthesizeScrollGesture`, `gestureSourceType: "touch"`)
+nothing moved: scrollTop stayed at 25 and the readout at "1% of chapter". The section theme sets
+`touch-action: none` on the section document's `html, body` (M31 C2: the paged flow's swipe is
+ours). In the scrolled flow that iframe covers the whole scroller, so every pan starts inside it
+and the browser is forbidden to pan. → `sectionTouch.ts`: `pan-y` in the scrolled flow. After
+the fix, each touch swipe moved the scroller about 595 px and the readout from 0% to 29% to 57%.
+
+A second, iOS-only half, reasoned rather than reproduced: epub.js sizes the frame to
+`Contents#textHeight()`, the bottom of the last line of text. The trailing margin always
+overflows the frame, by 16 px in Chromium, desktop WebKit and the iOS 17 simulator alike. epub.js
+leaves the root at `overflow: visible` and relies on `scrolling="no"`, which iOS ignores, so on
+the iPad the frame is a 16 px scroller that a pan can latch onto. The scrolled flow now clips the
+root (`html { overflow: hidden }`); that can only clip blank margin.
+
+*Why the simulator proves nothing here, in either direction:* safaridriver drives the iPad
+simulator (`safari:useSimulator`), but its touch actions do not pan. A plain 600 px
+`overflow: auto` div reported no scroll event at all, and once a session has sent touch actions
+the next call can hang. *Device check:* in the reflowed PDF's continuous-scroll view, drag
+the text up with a finger, starting on the text. The page should scroll, and the strip should
+read "Page N of M · X% of chapter" with both numbers moving.
+
+**Page numbers in the scrolled flow** (decisions.md 2026-12-13): a page is a screenful of the
+scroller (`scrollPageFromGeometry`), shown beside the chapter %. Reflowed PDF, section 4, at
+834×1120: "Page 10 of 13 · 0% of chapter" at the top, then 11, 12, and "Page 13 of 13 · 100% of
+chapter" at the bottom, with book % 77 → 100. Chromium (touch and wheel) and WebKit (wheel).
+Alice in Chromium: "Page 48 of 62" → 51. Its paginated count at the same pane is 68, because a
+page is a property of the layout in both flows. The paged view is unchanged: swipes still turn,
+and it still reads "Page N of M".

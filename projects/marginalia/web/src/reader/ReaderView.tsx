@@ -693,9 +693,9 @@ export function ReaderView({
   const [displayedPage, setDisplayedPage] = useState<{ page: number; total: number } | null>(
     null,
   );
-  // M40 §C5: `chapterPage`'s scrolled-flow sibling — the strip shows this
-  // instead of a page/total pair whenever `capabilities.pageNumbers` is
-  // false. Null under paginated flow, exactly where `displayedPage` isn't.
+  // M40 §C5: the scrolled flow's chapter %, measured off the section's own
+  // scroller. Null under paginated flow. M53.5: shown beside the page numbers
+  // (a page there is a screenful), not instead of them.
   const [scrollChapterPercent, setScrollChapterPercent] = useState<number | null>(null);
   // M19.6 "highlight across a page boundary": read inside a setTimeout
   // closure captured by the book-loading effect (which only runs once per
@@ -3810,11 +3810,11 @@ export function ReaderView({
   const progressGroup = (
     <div className={styles.footerCenter}>
       {/* M40 §C3/§C5: the chrome asks `capabilities`, never the mode.
-          `PageNumberDisplay`'s page/total pairs have no scrolled-flow
-          equivalent (there is no discrete page), so a scrolled section
-          shows its own scroll-measured chapter % instead — book % is
-          untouched either way (the Slider below). */}
-      {capabilities.pageNumbers ? (
+          M53.5: the scrolled flow has page numbers too (a page is a
+          screenful), and keeps its scroll-measured chapter % beside them;
+          `scrollChapterPercent` is null in every other flow. Book % is the
+          Slider below either way. */}
+      {capabilities.pageNumbers && (
         <PageNumberDisplay
           mode={pageNumberMode}
           bookPage={bookPage?.page ?? null}
@@ -3822,12 +3822,11 @@ export function ReaderView({
           chapterPage={displayedPage?.page ?? null}
           chapterTotal={displayedPage?.total ?? null}
         />
-      ) : (
-        scrollChapterPercent !== null && (
-          <span className={styles.scrollChapterPercent} aria-live="off">
-            {Math.round(scrollChapterPercent * 100)}% of chapter
-          </span>
-        )
+      )}
+      {scrollChapterPercent !== null && (
+        <span className={styles.scrollChapterPercent} aria-live="off">
+          {Math.round(scrollChapterPercent * 100)}% of chapter
+        </span>
       )}
       <span className={styles.footerDivider} aria-hidden="true">
         |

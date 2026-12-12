@@ -3929,11 +3929,17 @@ for each (CLAUDE.md: a reading-surface change is verified by reading).
 - [ ] **PDF, reflowed view: a swipe turns the page**, as the arrows already do.
       _2026-12-13: does not reproduce on the desktop (Chromium CDP touch, 14 swipes across
       three section boundaries of a generated text PDF). Needs the device: NOTES "M53.5"._
-- [ ] **PDF, scrolling view: page numbers show, and the chapter percentage moves** (it stays
+- [x] **PDF, scrolling view: page numbers show, and the chapter percentage moves** (it stays
       at 0% today).
-      _2026-12-13: the percentage moves on the desktop in both scrolling views, Chromium and
-      WebKit. Not reproduced. "Page numbers show" conflicts with PDF.md §7.4, which has none
-      in the scrolled flow by design; decide which view is meant (NOTES "M53.5")._
+      _Done 2026-12-13, for the reflowed view (the operator's answer).
+      **Percentage:** a finger could not scroll the view at all. The section theme's
+      `touch-action: none` (M31 C2, for the paged swipe) covered the whole scroller. On the
+      desktop the wheel scrolled it, so this only showed with touch; reproduced with Chromium
+      touch gestures. Fix in `sectionTouch.ts`: `pan-y` in the scrolled flow, plus a clipped
+      section root, because iOS ignores the frame's `scrolling="no"`.
+      **Page numbers:** a page is a screenful, beside the chapter % (decisions.md 2026-12-13,
+      amending PDF.md §7.4). Confirm the touch half on the iPad: the simulator's WebDriver
+      touch scrolls nothing, not even a plain div (NOTES "M53.5")._
 
 _Acceptance: on the iPad and the desktop, toggle single ↔ spread with a book open, and the
 page re-lays out at once with clean columns and no reopen. In a PDF's reflowed view, swipe to

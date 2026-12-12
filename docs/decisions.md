@@ -6502,3 +6502,25 @@ them. Each item below translates a subjective note into a buildable rule.
   ⌘C on a hardware keyboard still copies. That softens the 2026-12-08 cost ("the app loses
   Copy") for keyboard users. The Copy action on the pill is still unscheduled.
 
+
+## 2026-12-13 (M53.5) — the scrolled flow has page numbers: a page is a screenful
+
+- **Amends PDF.md §7.4's capability table**, which gave the scrolled flow `pageNumbers: ✗`.
+  The operator's first iPad run asked for page numbers in the reflowed PDF's scroll view (TASKS
+  M53.5), and confirmed on 2026-12-13 that the reflowed view, not the original-PDF pane, is
+  the one meant.
+- **What a page is there:** one screenful of the section's scroller
+  (`scrollPageFromGeometry`, pageTurn.ts). That is measured off the same three numbers as
+  the chapter %, so §7.4's warning still holds: nothing is derived from epub.js's
+  `location.start.displayed` pair. Because it fills the same `chapterPage` slot as a
+  paginated page, the book-wide page map (bookPages.ts), the "book"/"chapter" page-number
+  modes and the find card's page column work unchanged.
+- **Beside the chapter %, not instead of it.** The strip shows "Page 10 of 13 · 0% of
+  chapter". The mode stays a capability profile (decision 17c), with no new branch in
+  `ReaderView`.
+- **Cost accepted:** the counts differ from the paginated flow's for the same book (Alice
+  measured 62 screenful pages against 68 column pages at the same pane). A page number is a
+  property of the layout in both flows; neither is stored or anchored to.
+- **Applies to every scrolled book**, EPUBs included. It is one `EpubRenderer` with two flows,
+  and splitting the profile by format would be the `if (format === "pdf")` that decision
+  17c forbids.
