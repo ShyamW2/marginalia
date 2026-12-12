@@ -13,6 +13,7 @@ export interface HostCapabilities {
   cliProviders: boolean;
   vault: boolean;
   vaultPicker: boolean;
+  editMenu: boolean;
   providers: LLMProviderId[];
 }
 

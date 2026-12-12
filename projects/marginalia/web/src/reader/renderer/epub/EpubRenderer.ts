@@ -13,13 +13,15 @@ import {
   installTurnFix,
   readScrollGeometry,
   readTurnGeometry,
+  scrollPageFromGeometry,
   scrollProgressFromGeometry,
   shownSectionIndex,
   type PaginatedManager,
 } from "../../pageTurn.js";
-import { computeReaderGap } from "../../readerGeometry.js";
+import { computeReaderGap, epubSpreadSetting, SPREAD_MIN_WIDTH } from "../../readerGeometry.js";
 import { buildToc, type TocEntry } from "./toc.js";
 import { hardenSectionDocument } from "./sectionSandbox.js";
+import { sectionTouchRules } from "./sectionTouch.js";
 import type {
   Locator,
   ReaderThemeVars,
@@ -86,17 +88,15 @@ function refreshHighlightOverlays(rendition: Rendition | null): void {
   });
 }
 
-function applyEpubTheme(rendition: Rendition, vars: ReaderThemeVars): void {
+function applyEpubTheme(rendition: Rendition, vars: ReaderThemeVars, flow: RendererOptions["flow"]): void {
+  const touch = sectionTouchRules(flow);
   rendition.themes.register("app", {
     "html, body": {
       background: `${vars.bg} !important`,
       color: `${vars.text} !important`,
-      // M31 C2: epub.js forwards touchstart/move/end `{ passive: true }`
-      // (epubjs/src/contents.js), so `preventDefault()` on the forwarded
-      // event is always a no-op — the real suppression of native panning has
-      // to come from CSS.
-      "touch-action": "none !important",
+      ...touch["html, body"],
     },
+    ...(touch.html ? { html: touch.html } : {}),
     body: {
       "font-family": `${vars.fontSerif} !important`,
       "line-height": "1.65 !important",
@@ -159,15 +159,16 @@ export interface EpubRelocatedInfo {
   percent: number | null;
   /** null exactly when `publishPageNumbers`'s own original guard failed —
    * the epub.js manager wasn't ready yet. `ReaderView` falls back to the
-   * percentage-based progress readout in that case, same as before. Always
-   * null under `flow: "scrolled"` — pageTurn.ts's geometry is a paginated
-   * measure (PDF.md §7.4: "do not derive [chapter %] from
-   * `location.start.displayed.page/.total`"). */
+   * percentage-based progress readout in that case, same as before. Under
+   * `flow: "scrolled"` it is a page of *screenfuls* (M53.5,
+   * `scrollPageFromGeometry`), measured off the same scroller as
+   * `scrollPercent` — never epub.js's `location.start.displayed` pair, which
+   * PDF.md §7.4 warns means something else in that flow. */
   chapterPage: { page: number; total: number } | null;
   /** M40 §C5: `scrollTop / (scrollHeight - clientHeight)` of the section's
    * own scroll container — the scrolled-flow sibling of `chapterPage`,
-   * populated only under `flow: "scrolled"` (null under `"paginated"`, the
-   * same way `chapterPage` is null under `"scrolled"`). Measured directly
+   * populated only under `flow: "scrolled"` (null under `"paginated"`).
+   * Shown beside the page numbers there, not instead of them. Measured directly
    * off the manager's container per PDF.md §7.4, not derived from epub.js's
    * own paginated-only displayed-page pair. */
   scrollPercent: number | null;
@@ -214,7 +215,9 @@ const SCROLLED_CAPABILITIES: RendererCapabilities = {
   fontScale: true,
   margins: true,
   pageFold: false,
-  pageNumbers: false,
+  // M53.5 (decisions.md 2026-12-13): a page here is a screenful of the
+  // section's scroller — see `scrollPageFromGeometry`.
+  pageNumbers: true,
   textSelection: true,
   zoom: false,
   advance: "scroll",
@@ -270,6 +273,8 @@ export class EpubRenderer implements ResourceRenderer {
 
   private lastGapWidth = 0;
   private redisplayTimer: number | undefined;
+  /** Where `applyGapForWidth`'s pending re-display returns to: see there. */
+  private redisplayAnchorCfi: string | null = null;
   private spreadMode: RendererOptions["spread"] = "auto";
   private marginPx = 0;
   private flow: RendererOptions["flow"] = "paginated";
@@ -321,9 +326,10 @@ export class EpubRenderer implements ResourceRenderer {
       flow: opts.flow === "scrolled" ? "scrolled-doc" : "paginated",
       manager: "default",
       // M12: "auto" lets epub.js show two facing pages once the stage is at
-      // least minSpreadWidth wide, falling back to one page below it.
-      spread: opts.spread,
-      minSpreadWidth: 960,
+      // least minSpreadWidth wide, falling back to one page below it. Mapped,
+      // never passed as it is: see `epubSpreadSetting` (M53.5).
+      spread: epubSpreadSetting(opts.spread),
+      minSpreadWidth: SPREAD_MIN_WIDTH,
       // M50.5 B1: true so WebKit runs the reader's own listeners inside the
       // page. The book's scripts are kept dead by `hardenSectionDocument`'s
       // CSP instead of by the sandbox flag. Never set this without that hook.
@@ -347,7 +353,7 @@ export class EpubRenderer implements ResourceRenderer {
       managerOf(rendition)?.on?.("resize", (section: unknown) => this.handleSectionRepaginated(section));
     });
 
-    if (this.themeVars) applyEpubTheme(rendition, this.themeVars);
+    if (this.themeVars) applyEpubTheme(rendition, this.themeVars, this.flow);
     rendition.themes.fontSize(`${Math.round(opts.fontScale * 100)}%`);
 
     this.lastGapWidth = initialWidth;
@@ -531,7 +537,7 @@ export class EpubRenderer implements ResourceRenderer {
 
   applyTheme(vars: ReaderThemeVars): void {
     this.themeVars = vars;
-    if (this.rendition) applyEpubTheme(this.rendition, vars);
+    if (this.rendition) applyEpubTheme(this.rendition, vars, this.flow);
     this.retintAll();
   }
 
@@ -590,6 +596,25 @@ export class EpubRenderer implements ResourceRenderer {
     if (!this.rendition) return;
     this.rendition.themes.fontSize(`${Math.round(scale * 100)}%`);
     this.applyGapForWidth(this.pinContainerWidth());
+  }
+
+  /** M53.5: single ↔ spread, in the open book. epub.js's own
+   * `rendition.spread()` updates its layout in place; the gap is ours, so it
+   * is recomputed for the new mode in the same call, and `applyGapForWidth`'s
+   * debounced re-display brings the reader back to the CFI they were on. The
+   * pane's width may change in the same render (`useReaderPaneWidth`'s
+   * default depends on the mode); measuring it here, rather than waiting for
+   * the ResizeObserver, keeps the mode and the width from being applied a
+   * frame apart. */
+  setSpread(mode: RendererOptions["spread"]): void {
+    if (mode === this.spreadMode) return;
+    this.spreadMode = mode;
+    const rendition = this.rendition;
+    if (!rendition) return;
+    rendition.spread(epubSpreadSetting(mode), SPREAD_MIN_WIDTH);
+    const width = this.pinContainerWidth();
+    this.lastGapWidth = width;
+    this.applyGapForWidth(width);
   }
 
   /** EPUB-only: re-measures every highlight overlay against the text it's
@@ -783,12 +808,21 @@ export class EpubRenderer implements ResourceRenderer {
       rendition as unknown as { manager?: { settings: { gap?: number }; updateLayout?: () => void } }
     ).manager;
     if (!manager) return;
+    // The position to come back to is read *before* the relayout and held
+    // across the debounce (M53.5). `updateLayout` re-paginates under the old
+    // scroll offset, and the `relocated` it fires overwrites `currentCfi`
+    // with wherever that offset now lands. A single → spread toggle measured
+    // seven lines lost at the top of the page that way. A burst of calls (a
+    // drag on the pane's edge) keeps the first one's position.
+    if (this.redisplayAnchorCfi === null) this.redisplayAnchorCfi = this.currentCfi;
     manager.settings.gap = computeReaderGap(width, this.spreadMode, this.fontScale);
     manager.updateLayout?.();
 
     window.clearTimeout(this.redisplayTimer);
     this.redisplayTimer = window.setTimeout(() => {
-      const settled = this.currentCfi ? rendition.display(this.currentCfi) : Promise.resolve();
+      const anchor = this.redisplayAnchorCfi ?? this.currentCfi;
+      this.redisplayAnchorCfi = null;
+      const settled = anchor ? rendition.display(anchor) : Promise.resolve();
       void settled.then(() => refreshHighlightOverlays(rendition));
     }, 120);
   }
@@ -909,11 +943,11 @@ export class EpubRenderer implements ResourceRenderer {
    * loses to sub-pixel `getBoundingClientRect` rounding right at page
    * boundaries. */
   private computeChapterPage(): { page: number; total: number } | null {
-    // pageTurn.ts's geometry is a column-width measure — meaningless once
-    // the section scrolls vertically instead (PDF.md §7.4).
-    if (this.flow === "scrolled") return null;
     const manager = managerOf(this.rendition);
     if (!manager?.container) return null;
+    // The paginated geometry is a column-width measure, meaningless once the
+    // section scrolls vertically (PDF.md §7.4); there a page is a screenful.
+    if (this.flow === "scrolled") return scrollPageFromGeometry(readScrollGeometry(manager));
     return chapterPageFromGeometry(readTurnGeometry(manager));
   }
 
@@ -952,7 +986,9 @@ export class EpubRenderer implements ResourceRenderer {
             atEnd: false,
             percent: null,
             chapterPage,
-            scrollPercent: null,
+            // A resize re-measures the scroller too; null here would blank
+            // the scrolled flow's chapter % until the next scroll.
+            scrollPercent: this.computeScrollProgress()?.percent ?? null,
             sectionEnd: false,
           }),
         );
@@ -999,7 +1035,7 @@ export class EpubRenderer implements ResourceRenderer {
     this.emit("relocated", {
       locator: { sectionIndex: location.start.index, offset: 0, length: 0, cfi: location.start.cfi },
       bookPercent: typeof pct === "number" ? Math.round(pct * 100) : null,
-      sectionPercent: chapterPage ? chapterPage.page / chapterPage.total : (scrollProgress?.percent ?? 0),
+      sectionPercent: scrollProgress?.percent ?? (chapterPage ? chapterPage.page / chapterPage.total : 0),
     });
   }
 

@@ -3,6 +3,35 @@
 Short, dated entries. Newest first. Amend CLAUDE.md's "Settled decisions" when one of
 these changes the rules.
 
+## 2026-12-13 — Device feedback comes before sync: M56–M62 scheduled, M55 postponed
+
+The operator used the iOS app for 30–40 minutes, listed what to improve, and ranked the app
+experience above sync. M55 now waits until M56–M62 close (TASKS.md "Device-feedback arc").
+The Developer account is paid for after this arc, not before it. What was decided while
+scoping the arc:
+
+- **Fullscreen is a host capability.** `WKWebView` doesn't enable element fullscreen. On the
+  iPad the button was therefore only ever an in-page relayout, and the relayout is what
+  crashes. Where `fullscreen` is false, the button turns on focus mode: marks hidden, layout
+  unchanged. The operator asked for that mode, and their planned immersive chrome is what
+  will give the reading area more room.
+- **The open highlight is painted behind the glyphs**, with the CSS Custom Highlight API
+  inside the section iframe, *if* M56's diagnostic confirms the cause. The suspected cause:
+  WebKit doesn't blend the parent SVG pane over the iframe. The operator wants a strong
+  colour *and* legible text, and only painting behind the glyphs gives both. Resting marks
+  stay in SVG.
+- **Keycaps show on fine-pointer-only hosts, or once a physical key has been pressed.** No
+  web API reports a keyboard, and a keypress outside a text field is proof of one.
+- **A turn commits on position or on velocity.** One rule serves the curl, the slide and the
+  scrubbed close in M59.
+- **"Use Metal" is already true.** WebKit's WebGL runs on ANGLE's Metal backend. The costs
+  found in the turn are elsewhere: a capture made at the start of each gesture, and a 1.5×
+  capture scale on a 2× screen. Both were found by reading the code.
+- **Margins become continuous, in steps.** This replaces the four presets, at the operator's
+  request. It lands after the half-line clipping bug is fixed (M56), not before.
+- **Not decided here: the immersive reader chrome** (ribbons that appear on a tap and float
+  over the page). It goes to a Claude design session. Nothing in M56–M62 constrains it.
+
 ## 2026-12-09 (M53, later) — `chatgpt-signin` is built on the local-app flow, not a registered client
 
 The earlier entry below blocked `chatgpt-signin` on a pre-registered OpenAI client and a
@@ -6457,3 +6486,41 @@ them. Each item below translates a subjective note into a buildable rule.
 - SQLite sidecar is source of truth; Obsidian vault is a one-way compiled projection.
 - Vault gets distilled concept notes, not raw transcripts.
 - Whole-resource context by default, with provider-side caching where available.
+
+## 2026-12-10 (M54) — the edit menu is suppressed over reading text, kept in fields
+
+- **Refines 2026-12-08 (M50.5 §A).** That entry said the app empties iOS's edit menu. Taken
+  literally, that removes **Paste** from every text field, and on the iPad an API key is
+  pasted, not typed. So `MarginaliaWebView` empties the menu only while no editable field has
+  focus. The page reports focus through a small plugin (`ios/src/main/editMenu.ts`). That is
+  host code, so `web/` still sees only `HostCapabilities.editMenu` (IPAD.md §3.4).
+- **Only the context menu.** iPadOS builds the app's menu bar through the same
+  `buildMenu(with:)`, so the override checks `builder.system == .context`. Without that check
+  it would also empty the menu bar.
+- **Root replaced, not a deny-list.** The root's children are replaced wholesale, because
+  every iOS release adds items (Writing Tools, …). `canPerformAction` is not overridden, so
+  ⌘C on a hardware keyboard still copies. That softens the 2026-12-08 cost ("the app loses
+  Copy") for keyboard users. The Copy action on the pill is still unscheduled.
+
+
+## 2026-12-13 (M53.5) — the scrolled flow has page numbers: a page is a screenful
+
+- **Amends PDF.md §7.4's capability table**, which gave the scrolled flow `pageNumbers: ✗`.
+  The operator's first iPad run asked for page numbers in the reflowed PDF's scroll view (TASKS
+  M53.5), and confirmed on 2026-12-13 that the reflowed view, not the original-PDF pane, is
+  the one meant.
+- **What a page is there:** one screenful of the section's scroller
+  (`scrollPageFromGeometry`, pageTurn.ts). That is measured off the same three numbers as
+  the chapter %, so §7.4's warning still holds: nothing is derived from epub.js's
+  `location.start.displayed` pair. Because it fills the same `chapterPage` slot as a
+  paginated page, the book-wide page map (bookPages.ts), the "book"/"chapter" page-number
+  modes and the find card's page column work unchanged.
+- **Beside the chapter %, not instead of it.** The strip shows "Page 10 of 13 · 0% of
+  chapter". The mode stays a capability profile (decision 17c), with no new branch in
+  `ReaderView`.
+- **Cost accepted:** the counts differ from the paginated flow's for the same book (Alice
+  measured 62 screenful pages against 68 column pages at the same pane). A page number is a
+  property of the layout in both flows; neither is stored or anchored to.
+- **Applies to every scrolled book**, EPUBs included. It is one `EpubRenderer` with two flows,
+  and splitting the profile by format would be the `if (format === "pdf")` that decision
+  17c forbids.

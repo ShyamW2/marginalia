@@ -94,12 +94,18 @@ public class VaultPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate 
             return
         }
         let relative = call.getString("path") ?? ""
-        let target = root.appendingPathComponent(relative).standardizedFileURL
-        let rootPath = root.standardizedFileURL.path
-        guard target.path == rootPath || target.path.hasPrefix(rootPath + "/") else {
+        // The check is lexical, on the relative path's own components, never a comparison of
+        // standardized URLs: `standardizedFileURL` strips a leading `/private` only when the
+        // result exists on disk, so the existing folder became `/var/mobile/…` while a file not
+        // yet written stayed `/private/var/mobile/…`, and every new note "escaped" (found on the
+        // device 2026-12-10, local and iCloud folders alike). The Worker's `resolveWithin`
+        // already refuses escapes; this is the second line.
+        let components = relative.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard !relative.hasPrefix("/"), !components.contains(".."), !components.contains(".") else {
             call.reject("Path escapes the vault folder", "EINVAL")
             return
         }
+        let target = components.reduce(root) { $0.appendingPathComponent($1) }
         DispatchQueue.global(qos: .userInitiated).async {
             let scoped = root.startAccessingSecurityScopedResource()
             defer { if scoped { root.stopAccessingSecurityScopedResource() } }

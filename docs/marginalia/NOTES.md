@@ -11418,3 +11418,148 @@ to a picked vault folder (RUNBOOK step 7) was not reported. It moves to M54's de
   22) and every package typechecks. One web test, `App.test.tsx` "`q` closes the Scan it
   opened" (M22.6), failed once under the full parallel `pnpm test` and passed 3/3 alone.
   It is a timing flake under load, not an M53 regression. Watch for it.
+
+## M54 — the `WKWebView` pass — 2026-12-10
+
+**Built here (simulator build passes; nothing below has been driven on the device):**
+- The edit-menu suppression and its focus exception (decisions.md 2026-12-10 "M54").
+  `HostCapabilities.editMenu` (desktop `true`: a desktop host read from iPad Safari still
+  shows the menu; iOS `false`) replaces `askPillPlacement.ts`'s `HOST_SHOWS_EDIT_MENU`.
+  ⚠️ *Unverified premise:* that an empty root keeps the edit menu from presenting at all,
+  rather than showing an empty bubble, and that WebKit routes a selection inside epub.js's
+  sandboxed section iframe through the same `WKWebView.buildMenu`. RUNBOOK M54 step 1 checks
+  both. If an empty bubble appears, the fallback is to also return `false` from
+  `canPerformAction` for the standard edit actions while not editing.
+- The snapshot check from M50, installed in the app as `__marginaliaSnapshotProbe()`. It runs
+  the real `capturePageSnapshot` on the open book, so it measures the reader rather than the
+  spike's rendition.
+- UA audit: nothing in `web/src` reads `userAgent`, `navigator.platform` or `maxTouchPoints`.
+- Safe areas: `viewport-fit=cover` plus `contentInset: never`, and the reader strip and
+  NavCluster pad with `env(safe-area-inset-*)` (M31 §0c). Correct by reading, still unchecked
+  in the app (RUNBOOK M54 step 5).
+
+- The `App.test.tsx` flake noted at M53's close failed a second time under the full
+  concurrent run. Its cause: the Scan route was still on its Suspense fallback when
+  `findByRole`'s 1 s ran out (a cold chunk import under load). The two first waits on
+  code-split chunks now allow 5 s. All suites pass: core 494 ×2, server 181, web 770, ios 31.
+
+**Left for the device:** RUNBOOK M54 steps 1–10, covering the keyboard, the floors, WebGL
+memory, the hidden states and the vault publish carried from M53.
+
+
+### M54 — the operator's long device session — 2026-12-10
+
+About 25 minutes in the app: reading, Stage Manager window resizing (fine), then a few minutes
+of publishing and asking.
+
+**The keyboard hid the annotation's composer, or its quote.** Sometimes WebKit panned the page
+when the composer took focus, and sometimes it didn't. When it didn't, the textarea stayed under
+the keyboard. When it did, it revealed only the field, and the quote scrolled off the top.
+→ `threads/keyboardFit.ts`: while a field in the panel has focus and `visualViewport` has lost
+≥120 px (a touch keyboard, not a hardware keyboard's bar), the panel caps its `max-height` to the
+visible strip, so `.messages` shrinks, and moves through `top` until its whole box is inside.
+It reads `visualViewport.offsetTop`, so it is right whether WebKit panned or not. The lift never
+touches the persisted drag offset. *Unverified on the device.*
+
+**Publish failed every time, to the picked vault.** *Cause, found once the detail showed:*
+"Path escapes the vault folder", from `VaultPlugin.within`. It compared `standardizedFileURL`
+paths, and standardizing strips a leading `/private` **only if the result exists on disk**. The
+folder, which exists, became `/var/mobile/…`. A note not yet written stayed
+`/private/var/mobile/…`. So every new file failed the prefix check, local and iCloud alike. →
+The check is now lexical: refuse a leading `/`, `..` or `.` component, then append the components
+to the root. Simulator build passes; re-run on the device. *The notes from before the cause was
+known:* It is not diagnosable from the code: the
+`vault:/` paths, `resolveWithin`, the ENOENT round trip (Swift reject code → `boot.ts` →
+`pageCalls`) and the `Concepts/` listing all check out by reading. The route sends every
+non-`LLMError` to a bare `publish_failed`, and its `console.error` goes to the **Worker's**
+console. → Both publish routes now return `detail` (the error's message), and both toasts show
+it: "Publish failed: <reason>". The next device run names the cause. *Suspects, in order:* a
+concept note that iCloud has evicted (`read` of a not-downloaded file throws, and
+`appendMention` does not catch it); the security scope not covering `createDirectory` for a new
+`Books/` folder; a non-`LLMError` thrown by the Gemini path during extraction.
+
+**Memory: 1.34 GB peak, 1.26 GB held at the end.** The reading baseline was ~750 MB for 20
+minutes, flat after an early drop. During the publish and ask minutes it stepped up: JS
++~230 MB, to 562 MB peak, and Page +~350 MB, and **neither came back down**. Core keeps no
+in-process cache of book text that would explain this. One Full-context request is a few MB of
+string, not hundreds. So it is unattributed. → The next run takes a Web Inspector **JavaScript
+Allocations** snapshot before and after one publish, on the page target *and* the Worker
+target, and says which side grew. The device has 5.7 GB. WebContent's jetsam limit is not
+known, so a reload at ~1.5–2 GB is a live risk.
+
+
+## M53.5 — reader follow-ups from the first device run — 2026-12-13
+
+Driven in Playwright (Chromium and WebKit) against a production build on :5177 with an
+isolated `MARGINALIA_DATA_DIR`: Alice, and a 16-page text PDF generated by Chromium's
+`page.pdf()` (four headed sections). The repo has no real text PDF; `pdf-renderer-sample.pdf`
+has no text layer and opens as a preview only.
+
+**The garbled single page: epub.js was never told "single".** `SpreadMode` is
+`"single" | "auto"`, and it went to `renderTo`'s `spread` as it is. epub.js's
+`Layout.spread()` sets `_spread = (spread === "none") ? false : true`, so `"single"` means
+"spread at ≥ minSpreadWidth". The 800 px single-page pane kept the stage under 960, which hid
+it. A dragged width, fullscreen or the iPad's pane put the stage over 960, and epub.js laid out
+a spread with `computeReaderGap`'s *single-page* gap. Measured at a 1274 px stage: gap 754,
+column width 637 − 754 < 0. CSS dropped the column width (`column-width: auto`), so in
+Chromium the section was no longer laid out in columns: one tall column clipped at the foot
+of the page (text lost mid-line), and each arrow press skipped a whole chapter. WebKit
+renders the same CSS as the narrow justified columns in the operator's screenshot. →
+`epubSpreadSetting()` maps the mode (`readerGeometry.ts`, unit-tested).
+
+**Single ↔ spread, live.** `rendition.spread()` updates epub.js's layout in place.
+`EpubRenderer.setSpread` calls it, then recomputes our gap at once. ReaderView keeps
+`spreadMode` live from settingsBus, and a **layout** effect applies it. The pane's default
+width moves with the mode (800 ↔ 1400), and a plain effect would let the ResizeObserver lay
+out one frame with the new width and the old mode.
+
+**The top of the page went missing on a relayout.** This was not specific to the spread toggle.
+The first live toggle came back seven lines into the page the reader was on. `applyGapForWidth`
+calls `updateLayout()`, which re-paginates under the old scroll offset. Its `relocated` then
+overwrote `currentCfi` with wherever that offset landed, and the debounced `display()` 120 ms
+later went there. → The CFI is read before the relayout and held across the debounce. A burst
+(a drag on the pane edge) keeps the first one's. *Check:* the first 60 characters of the page
+you were on are visible after each toggle. It passed 41 of 42 checked toggles in Chromium and
+WebKit, with the default pane and with a fixed 1400 px pane. The one miss landed a page *early*: epub.js's start CFI
+for a page can name a text node that begins on the previous page. That is existing epub.js
+behaviour (it happens on any reopen), and it never skips text. A toggle can only move the
+reader back, by up to a page. Each mode aligns to its own page boundary, so toggling back and
+forth drifts back a little each time.
+
+**PDF swipe (item 4): not reproduced.** Reflowed view, Chromium with CDP touch events, 1180×820:
+14 swipes turned 14 pages, across all three section boundaries. Alice, the control, turned too.
+Playwright's macOS WebKit can't send touch moves. *For the device:* does it fail in every
+section or only on some, and does a swipe started on the page's blank margin (the `.stage`
+handler) turn when one started on text (the section document's handler) does not?
+
+**PDF scrolling view (item 5): a finger could not scroll it.** The operator confirmed the
+reflowed "continuous scroll" view is the one meant. On the desktop the wheel scrolled it and
+both percentages moved, which is why it didn't reproduce at first. Touch was never tried. With
+Chromium's touch gestures (`Input.synthesizeScrollGesture`, `gestureSourceType: "touch"`)
+nothing moved: scrollTop stayed at 25 and the readout at "1% of chapter". The section theme sets
+`touch-action: none` on the section document's `html, body` (M31 C2: the paged flow's swipe is
+ours). In the scrolled flow that iframe covers the whole scroller, so every pan starts inside it
+and the browser is forbidden to pan. → `sectionTouch.ts`: `pan-y` in the scrolled flow. After
+the fix, each touch swipe moved the scroller about 595 px and the readout from 0% to 29% to 57%.
+
+A second, iOS-only half, reasoned rather than reproduced: epub.js sizes the frame to
+`Contents#textHeight()`, the bottom of the last line of text. The trailing margin always
+overflows the frame, by 16 px in Chromium, desktop WebKit and the iOS 17 simulator alike. epub.js
+leaves the root at `overflow: visible` and relies on `scrolling="no"`, which iOS ignores, so on
+the iPad the frame is a 16 px scroller that a pan can latch onto. The scrolled flow now clips the
+root (`html { overflow: hidden }`); that can only clip blank margin.
+
+*Why the simulator proves nothing here, in either direction:* safaridriver drives the iPad
+simulator (`safari:useSimulator`), but its touch actions do not pan. A plain 600 px
+`overflow: auto` div reported no scroll event at all, and once a session has sent touch actions
+the next call can hang. *Device check:* in the reflowed PDF's continuous-scroll view, drag
+the text up with a finger, starting on the text. The page should scroll, and the strip should
+read "Page N of M · X% of chapter" with both numbers moving.
+
+**Page numbers in the scrolled flow** (decisions.md 2026-12-13): a page is a screenful of the
+scroller (`scrollPageFromGeometry`), shown beside the chapter %. Reflowed PDF, section 4, at
+834×1120: "Page 10 of 13 · 0% of chapter" at the top, then 11, 12, and "Page 13 of 13 · 100% of
+chapter" at the bottom, with book % 77 → 100. Chromium (touch and wheel) and WebKit (wheel).
+Alice in Chromium: "Page 48 of 62" → 51. Its paginated count at the same pane is 68, because a
+page is a property of the layout in both flows. The paged view is unchanged: swipes still turn,
+and it still reads "Page N of M".

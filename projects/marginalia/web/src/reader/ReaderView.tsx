@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -372,8 +373,9 @@ interface ReaderViewProps {
   initialQuestion?: string;
   /** M12 two-page spread: resolved by ReaderPage before this ever mounts
    * (see the comment there) so it can be handed straight to epub.js's
-   * `renderTo()` at creation time — not re-fetched in here. */
-  spreadMode: SpreadMode;
+   * `renderTo()` at creation time — not re-fetched in here. Live after that,
+   * through settingsBus (M53.5). */
+  initialSpreadMode: SpreadMode;
   /** M19.6 "annotations roam the app": the thread panel's dragConstraints —
    * ReaderPage's own root, wider than the reading stage. */
   appBoundsRef: RefObject<HTMLDivElement>;
@@ -455,7 +457,7 @@ export function ReaderView({
   resourceFormat,
   initialHighlightId,
   initialQuestion,
-  spreadMode,
+  initialSpreadMode,
   initialReaderPaneWidth,
   appBoundsRef,
   onReady,
@@ -477,6 +479,11 @@ export function ReaderView({
 }: ReaderViewProps) {
   // IPAD.md §3.4: what this host lacks is hidden, never shown and failed.
   const host = useHostCapabilities();
+  // Read inside the renderer's "selected" listener, which is bound once per
+  // open. Until the capabilities answer, assume the menu shows: the pill then
+  // sits where it was before M54, never under a menu.
+  const hostEditMenuRef = useRef(true);
+  hostEditMenuRef.current = host?.editMenu ?? true;
   const openSettingsToLLM = useOpenSettings("llm");
   const reducedMotion = useReducedMotion();
   // M24.7 §C, redone 2026-08-24: the strip's own row-count switch, and the
@@ -607,10 +614,14 @@ export function ReaderView({
   const saveTimerRef = useRef<number | undefined>(undefined);
   const highlightsRef = useRef<HighlightWithThread[]>([]);
   const themeVars = useReaderThemeVars();
-  // M20 step 3 (decisions.md 2026-08-03): unlike spreadMode, which is a prop
-  // because epub.js needs it at `renderTo` time, the transition is read at
-  // *turn* time — so it is local state seeded from the settings fetch and
-  // kept current through settingsBus, exactly like readerMargin. Flipping it
+  // M53.5: single ↔ spread applies in the open book. Seeded from the prop
+  // (epub.js needs a value at `renderTo` time) and kept current through
+  // settingsBus like readerMargin; a change reaches the renderer through
+  // `setSpread` (the layout effect below), never through a remount.
+  const [spreadMode, setSpreadMode] = useState<SpreadMode>(initialSpreadMode);
+  // M20 step 3 (decisions.md 2026-08-03): the transition is read at *turn*
+  // time — so it is local state seeded from the settings fetch and kept
+  // current through settingsBus, exactly like readerMargin. Flipping it
   // takes effect on the next page turn, with no reload and no remount.
   const [pageTransition, setPageTransition] = useState<PageTransition>("slide");
   const {
@@ -682,9 +693,9 @@ export function ReaderView({
   const [displayedPage, setDisplayedPage] = useState<{ page: number; total: number } | null>(
     null,
   );
-  // M40 §C5: `chapterPage`'s scrolled-flow sibling — the strip shows this
-  // instead of a page/total pair whenever `capabilities.pageNumbers` is
-  // false. Null under paginated flow, exactly where `displayedPage` isn't.
+  // M40 §C5: the scrolled flow's chapter %, measured off the section's own
+  // scroller. Null under paginated flow. M53.5: shown beside the page numbers
+  // (a page there is a screenful), not instead of them.
   const [scrollChapterPercent, setScrollChapterPercent] = useState<number | null>(null);
   // M19.6 "highlight across a page boundary": read inside a setTimeout
   // closure captured by the book-loading effect (which only runs once per
@@ -2027,6 +2038,7 @@ export function ReaderView({
       setReaderFontScale(settings.readerFontScale);
       setPageNumberMode(settings.pageNumberMode);
       setReaderPaneWidth(settings.readerPaneWidth);
+      setSpreadMode(settings.spreadMode);
       setPageTransition(settings.pageTransition);
       setCursorStyle(settings.cursorStyle);
       setAudioAutoTurnPages(settings.audioAutoTurnPages);
@@ -2656,6 +2668,7 @@ export function ReaderView({
             rect.top,
             rect.bottom,
             document.documentElement.clientHeight,
+            hostEditMenuRef.current,
           );
           setPendingSelection({
             // PdfRenderer's "selected" event has no cfi at all (native
@@ -3103,6 +3116,16 @@ export function ReaderView({
   useEffect(() => {
     rendererRef.current?.setFontScale(readerFontScale);
   }, [readerFontScale]);
+
+  // M53.5: a layout effect, not a plain one. The pane's default width moves
+  // with the mode (`useReaderPaneWidth`), and that width lands in this same
+  // commit; running before paint, and before the ResizeObserver sees the new
+  // width, is what keeps epub.js from laying out one frame with the new width
+  // and the old mode. The mount-time value already went to `renderTo`, so
+  // the first run is a no-op inside `setSpread`.
+  useLayoutEffect(() => {
+    rendererRef.current?.setSpread(spreadMode);
+  }, [spreadMode]);
 
   // M19.6 operator feedback round 4: `setFontScale()` above patches
   // already-rendered content in place, which re-breaks its lines. When that
@@ -3787,11 +3810,11 @@ export function ReaderView({
   const progressGroup = (
     <div className={styles.footerCenter}>
       {/* M40 §C3/§C5: the chrome asks `capabilities`, never the mode.
-          `PageNumberDisplay`'s page/total pairs have no scrolled-flow
-          equivalent (there is no discrete page), so a scrolled section
-          shows its own scroll-measured chapter % instead — book % is
-          untouched either way (the Slider below). */}
-      {capabilities.pageNumbers ? (
+          M53.5: the scrolled flow has page numbers too (a page is a
+          screenful), and keeps its scroll-measured chapter % beside them;
+          `scrollChapterPercent` is null in every other flow. Book % is the
+          Slider below either way. */}
+      {capabilities.pageNumbers && (
         <PageNumberDisplay
           mode={pageNumberMode}
           bookPage={bookPage?.page ?? null}
@@ -3799,12 +3822,11 @@ export function ReaderView({
           chapterPage={displayedPage?.page ?? null}
           chapterTotal={displayedPage?.total ?? null}
         />
-      ) : (
-        scrollChapterPercent !== null && (
-          <span className={styles.scrollChapterPercent} aria-live="off">
-            {Math.round(scrollChapterPercent * 100)}% of chapter
-          </span>
-        )
+      )}
+      {scrollChapterPercent !== null && (
+        <span className={styles.scrollChapterPercent} aria-live="off">
+          {Math.round(scrollChapterPercent * 100)}% of chapter
+        </span>
       )}
       <span className={styles.footerDivider} aria-hidden="true">
         |
@@ -4030,7 +4052,10 @@ export function ReaderView({
       // put two leaves side by side once the window is wide enough (below
       // SPREAD_MIN_WIDTH it still shows one page, just inside a wider box —
       // computeReaderGap's own width check keeps that single page's measure
-      // just as comfortable as it would be at the narrower cap). M14
+      // just as comfortable as it would be at the narrower cap). In single
+      // mode a stage wider than SPREAD_MIN_WIDTH (a dragged width,
+      // fullscreen) is still one page only because epub.js is told "none"
+      // (`epubSpreadSetting`, M53.5), not because of this cap. M14
       // fullscreen relaxes the cap further still ("the page grows into the
       // freed space") — this only widens the *stage*, not the actual text
       // measure, since computeReaderGap independently caps the rendered

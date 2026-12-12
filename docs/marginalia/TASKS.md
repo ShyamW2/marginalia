@@ -3909,19 +3909,37 @@ for each (CLAUDE.md: a reading-surface change is verified by reading).
 
 - [x] Books open as a spread by default (`spread_mode: auto`), and page numbers are on
       (`page_number_mode: book`). _Done 2026-12-09._
-- [ ] **Changing single ↔ spread applies at once, in the open book.** It applies today only
+- [x] **Changing single ↔ spread applies at once, in the open book.** It applies today only
       on the next open, a boundary M12 chose because epub.js's `spread` is a `renderTo`
       option. Re-create the rendition at the current location (the CFI), or use
       `rendition.spread()` if it reflows correctly. Measure which one does before choosing.
       The pane width must change in the same render, or this produces the next item.
-- [ ] **No garbled layout when single-page mode meets a spread-width pane.** The screenshot
+      _Done 2026-12-13: `rendition.spread()` reflows correctly once the gap is recomputed
+      with it, so no re-creation. `ResourceRenderer.setSpread`, called from a layout effect
+      so the mode and the pane width land in one commit. `applyGapForWidth` now holds the
+      pre-relayout CFI across its debounce, which also fixed the top of the page being lost
+      (NOTES "M53.5")._
+- [x] **No garbled layout when single-page mode meets a spread-width pane.** The screenshot
       shows two ~380 px heavily justified columns in a full-width pane. Reproduce it on the
       desktop by toggling the setting with a book open, then reloading. Find which of
       `spreadMode` (read once per open), `effectivePaneWidth` (`useReaderPaneWidth`) and
       epub.js's own spread decision disagree.
+      _Done 2026-12-13: epub.js's own decision was the odd one out. It turns spreads off only
+      for `"none"`, and `"single"` was passed to it as it is (`epubSpreadSetting`)._
 - [ ] **PDF, reflowed view: a swipe turns the page**, as the arrows already do.
-- [ ] **PDF, scrolling view: page numbers show, and the chapter percentage moves** (it stays
+      _2026-12-13: does not reproduce on the desktop (Chromium CDP touch, 14 swipes across
+      three section boundaries of a generated text PDF). Needs the device: NOTES "M53.5"._
+- [x] **PDF, scrolling view: page numbers show, and the chapter percentage moves** (it stays
       at 0% today).
+      _Done 2026-12-13, for the reflowed view (the operator's answer).
+      **Percentage:** a finger could not scroll the view at all. The section theme's
+      `touch-action: none` (M31 C2, for the paged swipe) covered the whole scroller. On the
+      desktop the wheel scrolled it, so this only showed with touch; reproduced with Chromium
+      touch gestures. Fix in `sectionTouch.ts`: `pan-y` in the scrolled flow, plus a clipped
+      section root, because iOS ignores the frame's `scrolling="no"`.
+      **Page numbers:** a page is a screenful, beside the chapter % (decisions.md 2026-12-13,
+      amending PDF.md §7.4). Confirm the touch half on the iPad: the simulator's WebDriver
+      touch scrolls nothing, not even a plain div (NOTES "M53.5")._
 
 _Acceptance: on the iPad and the desktop, toggle single ↔ spread with a book open, and the
 page re-lays out at once with clean columns and no reopen. In a PDF's reflowed view, swipe to
@@ -3938,11 +3956,19 @@ turn a page. In its scrolling view, page numbers show and the percentage advance
       `buildMenu(with:)`. The selection handles stay. `web/` hides B2's coexistence placement
       through a host capability, never a platform check (IPAD.md §3.4). Confirm the menu
       stays empty for a selection inside epub.js's sandboxed section iframe.
+      _Built 2026-12-10: `MarginaliaWebView` (CapacitorView.swift) empties the **context**
+      menu only (the iPad's menu bar is built through the same method), and keeps it in an
+      editable field so Paste survives (`ios/src/main/editMenu.ts` reports focus).
+      `HostCapabilities.editMenu` replaces `HOST_SHOWS_EDIT_MENU`. Simulator build passes;
+      the device check is RUNBOOK M54 steps 1–2._
 - [ ] The page snapshot's transparent pixels (M50: 4.62%, `WKWebView` only). M50.5 A4 saw no
       hole in Safari after B5b (the root `<svg>` fix), which may have been the cause. Re-run M50's
       automated check inside the app: if it is now ~0%, close this.
-- [ ] Nothing may detect the iPad from the user agent: `WKWebView` reports a desktop Mac
-      (`Macintosh; Intel Mac OS X 10_15_7`).
+      _2026-12-10: the check is installed in the app as `__marginaliaSnapshotProbe()`
+      (`ios/src/main/snapshotProbe.ts`), run from Web Inspector: RUNBOOK M54 step 4._
+- [x] Nothing may detect the iPad from the user agent: `WKWebView` reports a desktop Mac
+      (`Macintosh; Intel Mac OS X 10_15_7`). _Audited 2026-12-10: no `userAgent`,
+      `navigator.platform` or `maxTouchPoints` read anywhere in `web/src`._
 - [ ] Carried from M53: publish to a picked vault folder on the device (RUNBOOK step 7),
       and confirm the bookmark survives a force-quit.
 
@@ -3950,7 +3976,12 @@ turn a page. In its scrolling view, page numbers show and the percentage advance
 
 _Acceptance: M31's on-device acceptance list re-run inside the app, plus the two floors._
 
+_The device run is `ios/RUNBOOK.md` "The M54 run"._
+
 ### M55 — iPad I6: Sync (Mac and iOS; paid Developer account required)
+
+_**Postponed 2026-12-13:** runs after the device-feedback arc (M56–M62, below) closes.
+Decided by the operator: the app experience comes first (decisions.md 2026-12-13)._
 
 - [ ] Migration: `updated_at` where missing, `deleted_at` tombstones, and deletes that write
       tombstones.
@@ -3965,6 +3996,257 @@ _Acceptance (can fail): highlight on the iPad offline, delete a highlight on the
 the book on each, and both converge with no resurrected highlight and no duplicate. A device
 on an older schema refuses newer data and says why. Pulling the same logs twice changes
 nothing._
+
+## Device-feedback arc — M56–M62 (scheduled 2026-12-13, runs before M55)
+
+The operator spent 30–40 minutes in the iOS app on 2026-12-13 and listed what to improve.
+That list comes before sync, so **M55 waits until this arc closes** (decisions.md 2026-12-13).
+Everything here is in `web/` or `core/`, so each item is verified on the desktop **and** the
+iPad. M54's open device steps run alongside, and M58 takes over its keyboard item.
+
+**The order:** M56 holds the cheap fixes whose causes are known or findable. M57 is the
+interaction the reader does most, the page turn. M58 and M59 are the reader's surfaces and the
+desk's. M60–M62 are features, and M61 and M60 can run in either order. **The immersive reader
+chrome is not in this arc.** That is the ribbons that roll in on a tap and lie over the page.
+It goes to a Claude design session first, and nothing in M56–M62 constrains it.
+
+### M56 — Device defects, with known or findable causes
+
+- [ ] **Covers on iOS.** *Cause (confirmed by reading):* `BookCover` loads
+      `<img src="/api/resources/:id/cover">`. The iOS transport (`ios/src/main/transport.ts`)
+      intercepts only `fetch` and XHR. An `<img>` goes to the real network, misses, and
+      `onError` shows the lettered tile. `scene3d/useCoverTexture.ts` loads through three's
+      `ImageLoader`, which is also an `<img>`. → Fetch the bytes and use an object URL,
+      revoked on unmount. Do it in one helper that both consumers share. ⚠️ Don't patch
+      `HTMLImageElement.src` in the iOS host: that would also catch every image epub.js's
+      iframe loads. A `fetch` already works on both hosts, so `web/` doesn't bend to the host.
+      `useCoverTexture`'s texel cap must still apply.
+- [ ] **An open highlight hides its own text.** The active mark lifts to `hoverFillOpacity`,
+      which is 0.95 on paper. `highlightKinds.ts` claims the text stays legible *because* the
+      mark is multiplied. *Probable cause (unverified):* the marks are an SVG pane in the parent
+      document, laid over the section `<iframe>`. If WebKit doesn't blend a parent layer with a
+      composited iframe's pixels, `multiply` becomes `normal`. That leaves a 95% block of colour
+      over the text. *Diagnostic:* open the same highlight in desktop Safari and in Chrome. →
+      **Fix, if confirmed:** paint the *active* mark behind the glyphs, inside the section
+      iframe, with the CSS Custom Highlight API (`CSS.highlights`, `::highlight(mg-active)`,
+      Safari 17.2+). Build it from the same `Range` the anchor resolves to. The SVG rect drops
+      to resting opacity, and resting marks are unchanged. The operator wants a strong colour
+      *and* text on top, and painting behind the glyphs is the only way to get both.
+      *Fallback:* cap the active opacity at 0.5 where the blend doesn't composite.
+- [ ] **Keycap hints only when a keyboard is attached.** No web API reports a hardware
+      keyboard. *Rule:* `KeyCapAnchor` (`shortcuts/KeyCap.tsx`, the one place keycaps render)
+      shows a keycap in two cases:
+      - `(any-pointer: coarse)` is false. This is the desktop, and nothing changes there.
+      - A physical `keydown` outside a text field has been seen this session.
+
+      A soft keyboard's keydowns fire only inside fields, so they never count. Put the rule in
+      one hook beside `settings/useCoarsePointer.ts`.
+- [ ] **Narrow margins clip a half line at the foot of the page.** The line appears in the
+      turn's snapshot but not while reading. So the line is in the DOM and something clips it
+      on screen: **the reader loses text**, which makes this a correctness bug. *Cause not
+      established; don't guess it in the fix.* *Candidates:* the stage's clip height and the
+      column height epub.js lays out disagree, or the column height at narrow margins isn't
+      what `readerGeometry.ts` assumes. *Diagnostic:* reproduce on the desktop at Narrow. Log
+      the `.epubContainer` rect, the iframe's height and the body's column height, then find
+      the one that disagrees. M62 depends on this fix.
+- [ ] **A linked quote ("link another passage") sometimes doesn't show in the panel.**
+      *Cause unknown.* Reproduce on the desktop first. Is the `thread_anchors` row written but
+      not shown (a refetch or render problem), or never written? Record which in NOTES.md
+      before fixing it.
+
+_Acceptance (iPad):_
+- _Covers show on the Desk, the shelf and the list._
+- _An open highlight's text reads as clearly as plain text._
+- _No keycap shows until a hardware keyboard is used, and one keypress brings them in._
+- _The margin sweep passes. Page through a whole chapter at every margin and at the smallest
+  and largest font size, in single and spread mode. Every page ends on a whole line, and the
+  next page starts on the line after it._
+
+### M57 — The page turn: instant start, sharp text, flicks
+
+*Premise check on "use Metal":* WebKit's WebGL on iPadOS already runs on Metal (ANGLE's
+Metal backend), and the curl is already a WebGL mesh (`PageFold3D`). The GPU isn't the
+problem. The costs found so far are CPU work at the start of each gesture, and the capture
+resolution.
+
+- [ ] **No flash when a turn starts.** *Cause (by reading):* the snapshot is captured *when
+      the gesture begins*. `usePageTurnAnimation.ts`'s `captureCardParts` calls
+      `capturePageSnapshot`, then a foreignObject decode and a compose run, each under a
+      timeout. Until that finishes the stage has nothing to show, which is the black frame
+      (curl) and the soft bitmap (slide). *Not yet established:* which layer the black comes
+      from, an untextured mesh or the raised canvas over a hidden live page. → **(1) Capture
+      ahead.** When a turn settles and the page is idle, capture the current page and keep
+      it. A relayout, a change of highlight, theme or font, or a resize throws it away.
+      **(2) The live page stays visible until the turn's first textured frame has drawn.**
+      With a cached capture, that is the gesture's first frame.
+      ⚠️ PAGE_CURL.md §5 lists four lines in the capture that each exist because of a
+      plausible but wrong bitmap. A cached capture must go through the same
+      `capturePageSnapshot`, not a cheaper copy of it.
+      ⚠️ NOTES "M54 long session" measured 1.26 GB held, and the jetsam limit is unknown. One
+      2× spread on the largest iPad is about 22 MB. Keep **exactly one** capture, and drop it
+      on `pagehide`.
+- [ ] **Text stays sharp mid-slide.** *Cause:* `MAX_CAPTURE_SCALE = 1.5`
+      (`pageSnapshot.ts:76`). On a 2× screen the slide shows a bitmap scaled up from 1.5×. →
+      Capture at `devicePixelRatio`, capped at 2. Then re-run M54's
+      `__marginaliaSnapshotProbe()`.
+- [ ] **Frame rate: measure before changing anything** (OPUS.md, "measure the layer you're
+      blaming"). On the iPad, record one curl and one slide in Web Inspector's Timelines. In
+      NOTES.md, record where frames over 16.7 ms spend their time: script, React renders,
+      layout or texture upload. Then fix the largest. *Hypotheses only:* allocation in
+      `pageFold.ts`'s per-frame mesh update, and React state set on every pointer move.
+- [ ] **A flick turns the page.** Today a turn commits only past a position
+      (`HINGE_COMMIT_AT = 0.271` for the curl, 0.35 for the slide). → Compute release
+      velocity from the last ~80 ms of pointer samples. A release commits when it passes the
+      position threshold **or** when it moves at ≥ 0.6 px/ms in the turn's direction with at
+      least 4% progress. Both numbers are starting points: tune them on the device and write
+      the final values here. A fast flick also shortens the settle, so it never lands in slow
+      motion. Write one pure function in `readerGeometry.ts` with unit tests. The curl, the
+      slide and M59's scrubbed close all use it.
+
+_Acceptance (iPad, screen-recorded at 60 fps and stepped through):_
+- _20 turns in each mode show no black or soft frame when the turn starts._
+- _Text mid-slide is as sharp as at rest._
+- _A 2 cm flick turns the page in both modes, and a slow 2 cm drag doesn't._
+- _Timelines shows no frame over 16.7 ms while the page is being dragged._
+
+### M58 — The annotation panel, and fullscreen on the iPad
+
+- [ ] **The panel always opens inside the page.** It sometimes opens across the page edge,
+      and sometimes can't be dragged. *Cause not established.* It corrects itself after a
+      screenshot, which suggests the opening position is computed from a stale rect and only
+      fixed by the next resize or `visualViewport` event. *Diagnostic:* on the device, log the
+      opening position's inputs and where each one came from. → *Rule:* the opening position
+      is clamped to the roam bounds when the panel mounts **and on every `visualViewport`
+      resize**. Dragging is never disabled while the panel is open. The operator has two
+      screenshots of a bad and a good opening; ask for them when this starts.
+- [ ] **Wider by default, and the whole panel scrolls when it is short.** Raise the default
+      width by one step; choose the number against a spread leaf on an 11" iPad in landscape.
+      When the panel's height is capped (keyboard up, or a small window), the panel body
+      scrolls as one piece. The Ask button and the composer keep the `paper` register's
+      minimum touch size (DESIGN.md, "The control system").
+- [ ] **The quote opens collapsed to two lines.** A tap expands it, and another tap collapses
+      it. This also frees height for the composer, which solves most of the keyboard problem.
+- [ ] **Keyboard fit**, taken over from M54. It is built but uncommitted, in
+      `threads/keyboardFit.ts`. Verify it on the device with the three items above, since all
+      four share the panel's bounds.
+- [ ] **Fullscreen becomes focus mode on hosts without real fullscreen.** *Premise check:*
+      `WKWebView` doesn't enable element fullscreen, so on the iPad
+      `document.documentElement.requestFullscreen` doesn't exist and the call does nothing
+      (`useFullscreenChrome.ts:132`). The only thing that runs there is the **in-page layout
+      change**, so the crash comes from that relayout, not from the API. *Cause not
+      established.* *Leading candidate:* the system killing WebContent for memory, while the
+      rendition, the snapshot and the 3D layers rebuild for the new pane width (NOTES "M54
+      long session": 1.26 GB held). *Diagnostic:* reproduce it with the Xcode console
+      attached, and tell "WebContent process terminated" (a jetsam kill) apart from a native
+      exception. → **Decided:** a host capability `fullscreen`, true on the desktop and false
+      in the iOS app. Where it is false, the button and its shortcut turn on **focus mode**,
+      the existing `f` mode that hides marks without changing the layout. That is the lighter
+      mode the operator asked for. ⚠️ If the cause is memory, fix it anyway: the immersive
+      chrome the operator plans will relayout the same way.
+
+_Acceptance:_
+- _Open 20 highlights at different places on the page, in single and spread mode, with the
+  keyboard up and down. Every panel opens fully inside the page, can be dragged, and shows
+  both the quote's first two lines and the composer._
+- _On the iPad, the fullscreen button hides marks and changes no layout._
+- _On the Mac, the button still enters real fullscreen._
+
+### M59 — Desk, book and shelf: one object, one continuous motion
+
+The spec is settled decision 14's continuity rules: "object permanence is a property of the
+handoff, not of the animation."
+
+- [ ] **No duplicate book when it opens or closes.** Sometimes the opening book and its resting
+      copy on the desk show at the same time. *Cause not established.* *Candidate:* the desk
+      hides its copy on state that is set after the opening's first frame, or on a
+      texture-ready event that races the opening. → *Rule:* the desk copy is hidden **in the
+      same frame** in which the opening copy first draws. It is shown again only after the
+      close's last frame. The handoff is one state change, not two effects. *Acceptance:* 30
+      opens and closes recorded at 60 fps, and no frame shows both copies.
+- [ ] **Warm up before the tap.** `reader/preload.ts` already fetches the code chunk on the
+      gesture before the tap. Extend it to the opening's textures (the cover and the spread
+      capture), so the opening's first frame uploads nothing. Measure first, as in M57: record
+      one opening in Timelines and name the slow frames.
+- [ ] **Swiping down scrubs the close.** Today `isDepartureSwipe` (`readerGeometry.ts`)
+      recognises the swipe and then plays a fixed animation. → The close becomes **one
+      timeline**, driven by finger progress (`dy` over the swipe's travel) while the finger is
+      down, and by the clock after release. Moving the finger back up opens the book again. On
+      release, M57's position-or-velocity rule decides close or reopen. With reduced motion
+      there is no scrubbing, only a crossfade on release.
+- [ ] **Desk ↔ shelf.** "The Desk" and "The Shelf" titles sit at the same screen position;
+      today the shelf's sits too far right. The switch becomes a camera move or a crossfade
+      instead of a cut. One screen in Claude design picks which.
+
+_Acceptance: the per-item criteria above. In addition, stopping a finger mid-swipe holds the
+book half-closed, and moving it back up reopens the book._
+
+### M60 — Publish: progress you can see, and more to publish
+
+- [ ] **The tasks tray shows what happened.** A publish row in `jobs/TasksTray.tsx` shows:
+      - its stage (extracting concepts, then writing notes)
+      - a count of notes written so far, out of the total
+      - on failure, the `detail` the routes already return (added in M54), shown until the
+        row is dismissed
+
+      Every other job that fails shows its reason the same way.
+- [ ] **Choose what to publish.** A publish sheet sets what goes to the vault, remembered per
+      book:
+      - annotations (what publishes today)
+      - **quotes**, optionally only some highlight kinds (publishing "by colour" means by kind
+        slot, decision 16)
+      - the **digest**, for the book and for each chapter
+      - the **thematic** layer
+
+      Each one is a deterministic projection the compiler writes from stored rows (decisions 2
+      and 6). Raw thread transcripts are still never published (decision 7). Write the shapes
+      of the quote and digest notes into SPEC.md before writing code.
+
+_Acceptance:_
+- _Publish a digested book with each option on its own and with all of them, and diff the
+  vault each time._
+- _Publishing twice in a row changes nothing._
+- _A forced failure shows its reason in the tray._
+
+### M61 — Settings, laid out for the iPad (and the Mac)
+
+- [ ] On the iPad the sheet is wider and laid out for landscape first. The sidebar stays in
+      place while a tab's content scrolls.
+- [ ] **No Save button.** Every control applies when it changes; a text field applies on blur
+      or after a debounce. The Reading tab previews live in the open book. ⚠️ *The exception:*
+      a provider's key or endpoint is validated before it applies, and the field says so.
+- [ ] **Highlight kinds become four squircle tiles** in each kind's colour. A long-press (touch)
+      or a double-click opens the rename. Per decision 16 the label can be renamed and the hue
+      can't, so a tile never offers a colour picker.
+- [ ] **A denser layout.** The query and digest model selects sit side by side. Any two related
+      controls go on one row when both fit at the sheet's width.
+
+_Acceptance:_
+- _Every setting takes effect without a Save._
+- _On an 11" iPad in landscape, the Reading and Highlights tabs fit without scrolling._
+- _The sidebar stays visible at the bottom of the longest tab._
+
+### M62 — Type and margins by touch
+
+Depends on M56's half-line fix: continuous margins multiply the page geometries that bug
+lives in.
+
+- [ ] Lower the font scale's minimum to **0.70**.
+- [ ] **One two-finger gesture, two axes.** Spreading or closing the fingers sets the text size,
+      with a live preview, as it does today. While both fingers stay down, moving them up or
+      down together sets the margins, and an overlay draws the edges of the text column. The
+      gesture locks to whichever axis moves past a dead zone first; after that, either axis
+      can still change. The math is pure and lives in `readerGeometry.ts`, as
+      `pinchFontScale` does.
+- [ ] **Margins become a value instead of four presets**, quantised to steps.
+      `computeReaderGap` still keeps the outer margin and the spread gutter separate. The
+      stored setting migrates: each preset maps to the width it has today. In the Reading tab,
+      a slider replaces the four buttons.
+
+_Acceptance:_
+- _M56's margin sweep passes at font scale 0.70 and at every margin step._
+- _One touch can change both size and margins, and it never starts a page turn or a
+  selection._
+- _Relaunching the app restores both values._
 
 ## Parked (post-v1.5) — recorded so they aren't relitigated
 

@@ -733,12 +733,17 @@ handling, selection, and theming are all shared. Two classes duplicates ~95% of 
 | `advance` | `"page"` | `"scroll"` |
 | `spread` | ✓ | ✗ — there is no gutter to spread across |
 | `pageFold` | ✓ | ✗ |
-| `pageNumbers` | ✓ | ✗ |
+| `pageNumbers` | ✓ | ✓ — *amended 2026-12-13 (M53.5): a page is a screenful; see below* |
 | `fontScale` | ✓ | ✓ |
 | `margins` | ✓ | ✓ — M14's margin survives; only the *gutter* half of `gap` is meaningless |
 | `textSelection` | ✓ | ✓ |
 
-**Progress readout.** With `pageNumbers: false`, the strip shows two percentages:
+**Progress readout.** *Amended 2026-12-13 (decisions.md, M53.5):* the scrolled flow now also
+shows page numbers, where a page is one screenful of the section's scroller
+(`scrollPageFromGeometry`), computed from the same scroll geometry as the chapter % below. The strip
+shows them beside the chapter %, and the book-wide page map is built from them as it is from
+paginated pages. The rest of this paragraph is the original ruling, which still governs the two
+percentages. As written in 2026-09: with `pageNumbers: false`, the strip shows two percentages:
 
 - **Book %** — unchanged, from `book.locations`, the same source the progress indicator
   and the chapter ticks already share.

@@ -3,6 +3,7 @@ import {
   chapterPageFromGeometry,
   decideTurn,
   scrollProgressFromGeometry,
+  scrollPageFromGeometry,
   spreadCount,
   spreadIndex,
   type ScrollGeometry,
@@ -144,5 +145,35 @@ describe("scrollProgressFromGeometry", () => {
     expect(percent).toBe(1);
     expect(atBottom).toBe(true);
     expect(Number.isNaN(percent)).toBe(false);
+  });
+});
+
+// M53.5: a page in the scrolled flow is a screenful of the section's scroller.
+describe("scrollPageFromGeometry", () => {
+  it("counts the section in screenfuls, rounding the remainder up to a page", () => {
+    // 4000 / 800 = 5 exactly; 4100 leaves a sliver that is still a page.
+    expect(scrollPageFromGeometry(scrollGeometry(0, 4000))).toEqual({ page: 1, total: 5 });
+    expect(scrollPageFromGeometry(scrollGeometry(0, 4100))).toEqual({ page: 1, total: 6 });
+  });
+
+  it("advances one page per screenful scrolled", () => {
+    expect(scrollPageFromGeometry(scrollGeometry(799, 4000))?.page).toBe(1);
+    expect(scrollPageFromGeometry(scrollGeometry(800, 4000))?.page).toBe(2);
+    expect(scrollPageFromGeometry(scrollGeometry(2500, 4000))?.page).toBe(4);
+  });
+
+  it("reads the last page at the bottom, though the scroller stops short of that page's top", () => {
+    // 2935 tall, 871 visible: 4 pages, and scrollTop tops out at 2064 (< 3 × 871).
+    expect(scrollPageFromGeometry(scrollGeometry(2064, 2935, 871))).toEqual({ page: 4, total: 4 });
+    expect(scrollPageFromGeometry(scrollGeometry(2063, 2935, 871))).toEqual({ page: 4, total: 4 });
+    expect(scrollPageFromGeometry(scrollGeometry(2000, 2935, 871))).toEqual({ page: 3, total: 4 });
+  });
+
+  it("is one page when the section fits on screen", () => {
+    expect(scrollPageFromGeometry(scrollGeometry(0, 600))).toEqual({ page: 1, total: 1 });
+  });
+
+  it("has no answer before the scroller has a height", () => {
+    expect(scrollPageFromGeometry(scrollGeometry(0, 4000, 0))).toBeNull();
   });
 });

@@ -7,14 +7,14 @@ import { useHostCapabilities } from "../app/hostCapabilities.js";
 
 const AUTOSAVE_DELAY_MS = 800;
 
-function errorMessage(code: string | undefined): string {
+function errorMessage(code: string | undefined, detail?: string): string {
   switch (code) {
     case "vault_path_unset":
       return "Set a vault path in Settings first.";
     case "provider_unconfigured":
       return "Configure an LLM provider in Settings first.";
     default:
-      return "Publish failed.";
+      return detail ? `Publish failed: ${detail}` : "Publish failed.";
   }
 }
 
@@ -153,9 +153,9 @@ export function Notepad({ onToast, show3D = false, anchorRef, bindingRef, textar
     setPublishing(true);
     try {
       const res = await fetch("/api/notepad/publish", { method: "POST" });
-      const body = (await res.json().catch(() => ({}))) as { error?: string } & Partial<PublishResult>;
+      const body = (await res.json().catch(() => ({}))) as { error?: string; detail?: string } & Partial<PublishResult>;
       if (!res.ok) {
-        onToast({ message: errorMessage(body.error), tone: "error" });
+        onToast({ message: errorMessage(body.error, body.detail), tone: "error" });
       } else {
         setDirty(false);
         onToast({ message: formatSummary(body as PublishResult), tone: "success" });

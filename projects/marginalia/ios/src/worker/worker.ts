@@ -49,7 +49,7 @@ async function boot(secrets: Record<string, string>): Promise<void> {
     canvas: offscreenCanvas,
     hash: createJsHash(() => opfsFiles),
     secrets: createKeychainSecrets(secrets, (key, value) => post({ type: "secret", key, value })),
-    platform: { capabilities: () => ({ audio: false, cliProviders: false, vault, vaultPicker: vault }) },
+    platform: { capabilities: () => ({ audio: false, cliProviders: false, vault, vaultPicker: vault, editMenu: false }) },
     providers: iosProviders(chatgpt, upstream.fetch),
   });
   installPdfjsFakeWorker();

@@ -103,6 +103,10 @@ export interface ResourceRenderer {
   markRect(highlightId: string): DOMRect | null;
 
   applyTheme(vars: ReaderThemeVars): void;
+  /** M53.5: the single/spread setting, applied to the open book at once
+   *  (re-laid out at the current position). No-op where `capabilities.spread`
+   *  is false. */
+  setSpread(mode: SpreadMode): void;
   setFontScale(scale: number): void;
   setMargins(px: number): void;
   /** M41 §C1, amended M43 §C2. No-op under `capabilities.zoom === false`.

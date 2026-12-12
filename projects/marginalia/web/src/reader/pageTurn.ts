@@ -248,6 +248,26 @@ export function scrollProgressFromGeometry(g: ScrollGeometry): {
   };
 }
 
+/**
+ * M53.5: the scrolled flow's page number — a page is one screenful of the
+ * section's own scroller, so "Page 3 of 7" means what it looks like it means
+ * on a surface with no discrete turns. Pages start at 0, h, 2h…; the last one
+ * is whatever is left, and arriving at the bottom (same tolerance as
+ * `scrollProgressFromGeometry`) always reads as the last page, because the
+ * scroller stops short of that page's own top whenever the section is not an
+ * exact multiple of the viewport.
+ *
+ * Same numbers as the percentage, and a sibling of `chapterPageFromGeometry`,
+ * so the book-wide page map (bookPages.ts) is built from it unchanged.
+ */
+export function scrollPageFromGeometry(g: ScrollGeometry): { page: number; total: number } | null {
+  if (g.clientHeight <= 0) return null;
+  const total = Math.max(1, Math.ceil(g.scrollHeight / g.clientHeight));
+  if (scrollProgressFromGeometry(g).atBottom) return { page: total, total };
+  const page = Math.floor(g.scrollTop / g.clientHeight) + 1;
+  return { page: Math.min(total, Math.max(1, page)), total };
+}
+
 export function readScrollGeometry(manager: PaginatedManager): ScrollGeometry {
   const container = manager.container;
   return {

@@ -14,6 +14,22 @@ import type { ReaderMargin, SpreadMode } from "@marginalia/shared";
 // epub.js is about to do at the same width.
 export const SPREAD_MIN_WIDTH = 960;
 
+/**
+ * The value epub.js's `spread` option is given for a `SpreadMode`.
+ *
+ * ⚠️ Never pass a `SpreadMode` to epub.js as it is. Its `Layout.spread` turns
+ * spreads off only for `"none"`; every other string, `"single"` included,
+ * means "spread once the stage is ≥ minSpreadWidth" (M53.5). For years the
+ * single-page pane's 800px cap kept the stage under 960, which hid this. A
+ * wider pane (a dragged width, fullscreen, the iPad) made epub.js lay out a
+ * spread while `computeReaderGap` sized the gap for one page. The column width
+ * came out negative, CSS dropped it, and the chapter became one tall clipped
+ * column.
+ */
+export function epubSpreadSetting(spreadMode: SpreadMode): "none" | "auto" {
+  return spreadMode === "single" ? "none" : "auto";
+}
+
 // The same `gap` value becomes both leaves' native CSS column-gap — this is
 // deliberately independent of readerMargin (decisions.md 2026-07-27: "the
 // spine gutter in spread mode is independently visible and unchanged by the

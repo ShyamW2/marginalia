@@ -4,7 +4,9 @@
  *  2. route `/api/` through it, for `fetch` and `XMLHttpRequest` alike (§3.3);
  *  3. hand it the Keychain's keys (§3.2's `Secrets`) and what native plugins exist;
  *  4. load web/src/main.tsx, unchanged;
- *  5. take books opened into the app from Files or a share sheet.
+ *  5. take books opened into the app from Files or a share sheet;
+ *  6. tell native code when an editable field has focus (editMenu.ts, M54);
+ *  7. leave the snapshot probe on `globalThis` for Web Inspector (snapshotProbe.ts, M54).
  * The app renders at once; its requests wait in the Worker until the library
  * is open, and bootScreen.ts covers the wait only if it runs long.
  */
@@ -15,6 +17,8 @@ import { keychain } from "./keychain.js";
 import { watchOpenedFiles } from "./openedFiles.js";
 import { answerVaultCall, hasVaultPlugin } from "./vault.js";
 import { answerChatGPTCall, cancelUpstream, hasChatGPTPlugin, startUpstream } from "./chatgpt.js";
+import { watchEditableFocus } from "./editMenu.js";
+import { installSnapshotProbe } from "./snapshotProbe.js";
 
 const worker = new Worker(new URL("../worker/worker.ts", import.meta.url), { type: "module", name: "marginalia-core" });
 
@@ -55,3 +59,5 @@ worker.postMessage({ type: "boot", secrets, vault: hasVaultPlugin(), chatgpt: ha
 
 await import("../../../web/src/main.tsx");
 watchOpenedFiles();
+watchEditableFocus();
+installSnapshotProbe();

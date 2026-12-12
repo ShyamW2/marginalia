@@ -8,8 +8,8 @@
  * down (operator-calibrated on the iPad, 2026-12-09). So the pill is above in
  * the top half and below in the bottom half.
  *
- * **When there is no iOS menu** (a mouse, an iPad trackpad, or the app once
- * M54 suppresses the menu natively), the pill is above the selection, unless
+ * **When there is no iOS menu** (a mouse, an iPad trackpad, or the iOS app,
+ * which suppresses the menu natively since M54), the pill is above the selection, unless
  * there is no room above, near the top of the window. Then it goes below.
  */
 
@@ -20,13 +20,6 @@ export type SelectionInput = "touch" | "mouse";
  * which iOS draws its menu above the selection. Measured on the device. */
 export const IOS_MENU_FLIP_FRACTION = 0.5;
 
-/** Whether the host shows iOS's edit menu over a touch selection. True in
- * Safari, where nothing can suppress it. ⚠️ M54: the Capacitor app suppresses
- * the menu natively (decisions.md 2026-12-08, M50.5 §A), and must report that
- * as a host capability that replaces this constant, never as a platform check
- * (IPAD.md §3.4). */
-export const HOST_SHOWS_EDIT_MENU = true;
-
 /** The room an `above` pill needs between the selection's top and the window's
  * top: its height (one row, ~40 px), its 8 px gap, and the 8 px edge margin. */
 export const PILL_CLEARANCE_PX = 56;
@@ -36,7 +29,9 @@ export function pillPlacement(
   selectionTopViewportY: number,
   selectionBottomViewportY: number,
   viewportHeight: number,
-  hostShowsEditMenu: boolean = HOST_SHOWS_EDIT_MENU,
+  /** `HostCapabilities.editMenu`: whether the host shows its edit menu over a
+   * touch selection. A capability, never a platform check (IPAD.md §3.4). */
+  hostShowsEditMenu: boolean,
 ): PillPlacement {
   if (input === "touch" && hostShowsEditMenu && viewportHeight > 0) {
     return selectionBottomViewportY >= viewportHeight * IOS_MENU_FLIP_FRACTION ? "below" : "above";

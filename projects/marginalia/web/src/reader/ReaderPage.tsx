@@ -82,9 +82,10 @@ export function ReaderPage({
   // own book-loading effect can pass `spread` to epub.js's `renderTo()` at
   // creation time instead of racing a settings fetch against it (renderTo's
   // spread option only applies at creation — see the M12 note in NOTES.md
-  // for why that ordering matters). Read once per mount; toggling it in the
-  // M11 settings modal while a book is already open takes effect on the
-  // next open/reload, not live — a deliberate scope boundary, not a bug.
+  // for why that ordering matters). Read once per mount; after that,
+  // ReaderView keeps it live through settingsBus and applies a change to the
+  // open book (`setSpread`, M53.5). Until M53.5 a change waited for the next
+  // open, the scope boundary M12 chose; the operator reported it as a defect.
   const [spreadMode, setSpreadMode] = useState<SpreadMode | null>(null);
   // M19.6 "the reading pane is resizable" (decisions.md 2026-07-30 later):
   // same "resolved before ReaderView ever mounts" story as spreadMode
@@ -323,7 +324,7 @@ export function ReaderPage({
             resourceFormat={resource.format}
             initialHighlightId={initialLocationState?.jumpToHighlightId}
             initialQuestion={initialLocationState?.jumpToQuestion}
-            spreadMode={spreadMode}
+            initialSpreadMode={spreadMode}
             initialReaderPaneWidth={readerPaneWidth}
             appBoundsRef={appBoundsRef}
             onReady={() => setReaderReady(true)}

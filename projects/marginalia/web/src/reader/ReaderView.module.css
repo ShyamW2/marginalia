@@ -747,6 +747,14 @@
   white-space: nowrap;
 }
 
+/* M53.5: beside the page numbers in the scrolled flow — a dot between them,
+ * only when the page numbers rendered (mode "off" or not measured yet leaves
+ * the percentage first in the row, with nothing to separate it from). */
+.footerCenter > * + .scrollChapterPercent::before {
+  content: "·";
+  margin-right: 0.4rem;
+}
+
 /* M24.7 B: the instruments pebble — fullscreen, search, heat strip — reuses
  * the nav pebble's own pill shape (radius, border, shadow, padding) via
  * `composes` rather than duplicating those five properties a third time
