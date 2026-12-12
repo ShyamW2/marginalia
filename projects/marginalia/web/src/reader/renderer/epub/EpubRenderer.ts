@@ -17,7 +17,7 @@ import {
   shownSectionIndex,
   type PaginatedManager,
 } from "../../pageTurn.js";
-import { computeReaderGap } from "../../readerGeometry.js";
+import { computeReaderGap, epubSpreadSetting, SPREAD_MIN_WIDTH } from "../../readerGeometry.js";
 import { buildToc, type TocEntry } from "./toc.js";
 import { hardenSectionDocument } from "./sectionSandbox.js";
 import type {
@@ -270,6 +270,8 @@ export class EpubRenderer implements ResourceRenderer {
 
   private lastGapWidth = 0;
   private redisplayTimer: number | undefined;
+  /** Where `applyGapForWidth`'s pending re-display returns to: see there. */
+  private redisplayAnchorCfi: string | null = null;
   private spreadMode: RendererOptions["spread"] = "auto";
   private marginPx = 0;
   private flow: RendererOptions["flow"] = "paginated";
@@ -321,9 +323,10 @@ export class EpubRenderer implements ResourceRenderer {
       flow: opts.flow === "scrolled" ? "scrolled-doc" : "paginated",
       manager: "default",
       // M12: "auto" lets epub.js show two facing pages once the stage is at
-      // least minSpreadWidth wide, falling back to one page below it.
-      spread: opts.spread,
-      minSpreadWidth: 960,
+      // least minSpreadWidth wide, falling back to one page below it. Mapped,
+      // never passed as it is: see `epubSpreadSetting` (M53.5).
+      spread: epubSpreadSetting(opts.spread),
+      minSpreadWidth: SPREAD_MIN_WIDTH,
       // M50.5 B1: true so WebKit runs the reader's own listeners inside the
       // page. The book's scripts are kept dead by `hardenSectionDocument`'s
       // CSP instead of by the sandbox flag. Never set this without that hook.
@@ -592,6 +595,25 @@ export class EpubRenderer implements ResourceRenderer {
     this.applyGapForWidth(this.pinContainerWidth());
   }
 
+  /** M53.5: single ↔ spread, in the open book. epub.js's own
+   * `rendition.spread()` updates its layout in place; the gap is ours, so it
+   * is recomputed for the new mode in the same call, and `applyGapForWidth`'s
+   * debounced re-display brings the reader back to the CFI they were on. The
+   * pane's width may change in the same render (`useReaderPaneWidth`'s
+   * default depends on the mode); measuring it here, rather than waiting for
+   * the ResizeObserver, keeps the mode and the width from being applied a
+   * frame apart. */
+  setSpread(mode: RendererOptions["spread"]): void {
+    if (mode === this.spreadMode) return;
+    this.spreadMode = mode;
+    const rendition = this.rendition;
+    if (!rendition) return;
+    rendition.spread(epubSpreadSetting(mode), SPREAD_MIN_WIDTH);
+    const width = this.pinContainerWidth();
+    this.lastGapWidth = width;
+    this.applyGapForWidth(width);
+  }
+
   /** EPUB-only: re-measures every highlight overlay against the text it's
    * anchored to — `ReaderView`'s own font-scale/margin/pane-width/spread rAF
    * effect used to call the module-level `refreshHighlightOverlays` helper
@@ -783,12 +805,21 @@ export class EpubRenderer implements ResourceRenderer {
       rendition as unknown as { manager?: { settings: { gap?: number }; updateLayout?: () => void } }
     ).manager;
     if (!manager) return;
+    // The position to come back to is read *before* the relayout and held
+    // across the debounce (M53.5). `updateLayout` re-paginates under the old
+    // scroll offset, and the `relocated` it fires overwrites `currentCfi`
+    // with wherever that offset now lands. A single → spread toggle measured
+    // seven lines lost at the top of the page that way. A burst of calls (a
+    // drag on the pane's edge) keeps the first one's position.
+    if (this.redisplayAnchorCfi === null) this.redisplayAnchorCfi = this.currentCfi;
     manager.settings.gap = computeReaderGap(width, this.spreadMode, this.fontScale);
     manager.updateLayout?.();
 
     window.clearTimeout(this.redisplayTimer);
     this.redisplayTimer = window.setTimeout(() => {
-      const settled = this.currentCfi ? rendition.display(this.currentCfi) : Promise.resolve();
+      const anchor = this.redisplayAnchorCfi ?? this.currentCfi;
+      this.redisplayAnchorCfi = null;
+      const settled = anchor ? rendition.display(anchor) : Promise.resolve();
       void settled.then(() => refreshHighlightOverlays(rendition));
     }, 120);
   }

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -372,8 +373,9 @@ interface ReaderViewProps {
   initialQuestion?: string;
   /** M12 two-page spread: resolved by ReaderPage before this ever mounts
    * (see the comment there) so it can be handed straight to epub.js's
-   * `renderTo()` at creation time — not re-fetched in here. */
-  spreadMode: SpreadMode;
+   * `renderTo()` at creation time — not re-fetched in here. Live after that,
+   * through settingsBus (M53.5). */
+  initialSpreadMode: SpreadMode;
   /** M19.6 "annotations roam the app": the thread panel's dragConstraints —
    * ReaderPage's own root, wider than the reading stage. */
   appBoundsRef: RefObject<HTMLDivElement>;
@@ -455,7 +457,7 @@ export function ReaderView({
   resourceFormat,
   initialHighlightId,
   initialQuestion,
-  spreadMode,
+  initialSpreadMode,
   initialReaderPaneWidth,
   appBoundsRef,
   onReady,
@@ -612,10 +614,14 @@ export function ReaderView({
   const saveTimerRef = useRef<number | undefined>(undefined);
   const highlightsRef = useRef<HighlightWithThread[]>([]);
   const themeVars = useReaderThemeVars();
-  // M20 step 3 (decisions.md 2026-08-03): unlike spreadMode, which is a prop
-  // because epub.js needs it at `renderTo` time, the transition is read at
-  // *turn* time — so it is local state seeded from the settings fetch and
-  // kept current through settingsBus, exactly like readerMargin. Flipping it
+  // M53.5: single ↔ spread applies in the open book. Seeded from the prop
+  // (epub.js needs a value at `renderTo` time) and kept current through
+  // settingsBus like readerMargin; a change reaches the renderer through
+  // `setSpread` (the layout effect below), never through a remount.
+  const [spreadMode, setSpreadMode] = useState<SpreadMode>(initialSpreadMode);
+  // M20 step 3 (decisions.md 2026-08-03): the transition is read at *turn*
+  // time — so it is local state seeded from the settings fetch and kept
+  // current through settingsBus, exactly like readerMargin. Flipping it
   // takes effect on the next page turn, with no reload and no remount.
   const [pageTransition, setPageTransition] = useState<PageTransition>("slide");
   const {
@@ -2032,6 +2038,7 @@ export function ReaderView({
       setReaderFontScale(settings.readerFontScale);
       setPageNumberMode(settings.pageNumberMode);
       setReaderPaneWidth(settings.readerPaneWidth);
+      setSpreadMode(settings.spreadMode);
       setPageTransition(settings.pageTransition);
       setCursorStyle(settings.cursorStyle);
       setAudioAutoTurnPages(settings.audioAutoTurnPages);
@@ -3110,6 +3117,16 @@ export function ReaderView({
     rendererRef.current?.setFontScale(readerFontScale);
   }, [readerFontScale]);
 
+  // M53.5: a layout effect, not a plain one. The pane's default width moves
+  // with the mode (`useReaderPaneWidth`), and that width lands in this same
+  // commit; running before paint, and before the ResizeObserver sees the new
+  // width, is what keeps epub.js from laying out one frame with the new width
+  // and the old mode. The mount-time value already went to `renderTo`, so
+  // the first run is a no-op inside `setSpread`.
+  useLayoutEffect(() => {
+    rendererRef.current?.setSpread(spreadMode);
+  }, [spreadMode]);
+
   // M19.6 operator feedback round 4: `setFontScale()` above patches
   // already-rendered content in place, which re-breaks its lines. When that
   // leaves the section's expanded width unchanged — which is most of the time,
@@ -4036,7 +4053,10 @@ export function ReaderView({
       // put two leaves side by side once the window is wide enough (below
       // SPREAD_MIN_WIDTH it still shows one page, just inside a wider box —
       // computeReaderGap's own width check keeps that single page's measure
-      // just as comfortable as it would be at the narrower cap). M14
+      // just as comfortable as it would be at the narrower cap). In single
+      // mode a stage wider than SPREAD_MIN_WIDTH (a dragged width,
+      // fullscreen) is still one page only because epub.js is told "none"
+      // (`epubSpreadSetting`, M53.5), not because of this cap. M14
       // fullscreen relaxes the cap further still ("the page grows into the
       // freed space") — this only widens the *stage*, not the actual text
       // measure, since computeReaderGap independently caps the rendered

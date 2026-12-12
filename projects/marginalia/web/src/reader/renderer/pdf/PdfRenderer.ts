@@ -1148,6 +1148,9 @@ export class PdfRenderer implements ResourceRenderer {
   }
 
   setFontScale(_scale: number): void {}
+  /** The reader's single/spread *setting* is EPUB's: the native pane has its
+   * own fit-page/fit-spread control (`setZoomMode`). */
+  setSpread(_mode: RendererOptions["spread"]): void {}
   setMargins(_px: number): void {}
 
   /** M41 §C1 (PDF.md §7.6). */

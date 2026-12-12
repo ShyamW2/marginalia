@@ -3909,19 +3909,31 @@ for each (CLAUDE.md: a reading-surface change is verified by reading).
 
 - [x] Books open as a spread by default (`spread_mode: auto`), and page numbers are on
       (`page_number_mode: book`). _Done 2026-12-09._
-- [ ] **Changing single ↔ spread applies at once, in the open book.** It applies today only
+- [x] **Changing single ↔ spread applies at once, in the open book.** It applies today only
       on the next open, a boundary M12 chose because epub.js's `spread` is a `renderTo`
       option. Re-create the rendition at the current location (the CFI), or use
       `rendition.spread()` if it reflows correctly. Measure which one does before choosing.
       The pane width must change in the same render, or this produces the next item.
-- [ ] **No garbled layout when single-page mode meets a spread-width pane.** The screenshot
+      _Done 2026-12-13: `rendition.spread()` reflows correctly once the gap is recomputed
+      with it, so no re-creation. `ResourceRenderer.setSpread`, called from a layout effect
+      so the mode and the pane width land in one commit. `applyGapForWidth` now holds the
+      pre-relayout CFI across its debounce, which also fixed the top of the page being lost
+      (NOTES "M53.5")._
+- [x] **No garbled layout when single-page mode meets a spread-width pane.** The screenshot
       shows two ~380 px heavily justified columns in a full-width pane. Reproduce it on the
       desktop by toggling the setting with a book open, then reloading. Find which of
       `spreadMode` (read once per open), `effectivePaneWidth` (`useReaderPaneWidth`) and
       epub.js's own spread decision disagree.
+      _Done 2026-12-13: epub.js's own decision was the odd one out. It turns spreads off only
+      for `"none"`, and `"single"` was passed to it as it is (`epubSpreadSetting`)._
 - [ ] **PDF, reflowed view: a swipe turns the page**, as the arrows already do.
+      _2026-12-13: does not reproduce on the desktop (Chromium CDP touch, 14 swipes across
+      three section boundaries of a generated text PDF). Needs the device: NOTES "M53.5"._
 - [ ] **PDF, scrolling view: page numbers show, and the chapter percentage moves** (it stays
       at 0% today).
+      _2026-12-13: the percentage moves on the desktop in both scrolling views, Chromium and
+      WebKit. Not reproduced. "Page numbers show" conflicts with PDF.md §7.4, which has none
+      in the scrolled flow by design; decide which view is meant (NOTES "M53.5")._
 
 _Acceptance: on the iPad and the desktop, toggle single ↔ spread with a book open, and the
 page re-lays out at once with clean columns and no reopen. In a PDF's reflowed view, swipe to

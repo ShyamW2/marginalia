@@ -7,6 +7,7 @@ import {
   declaredTurnDirection,
   DEPARTURE_FRACTION_OF_PAGE,
   DEPARTURE_MAX_ANGLE_DEG,
+  epubSpreadSetting,
   farLeafRect,
   isDepartureSwipe,
   nearLeafRect,
@@ -17,6 +18,17 @@ import {
   SPREAD_MIN_WIDTH,
   turnZoneForVisibleX,
 } from "./readerGeometry.js";
+
+describe("epubSpreadSetting", () => {
+  // M53.5: epub.js spreads on any value but "none", so "single" must never
+  // reach it as it is.
+  it("turns epub.js's spread off for single-page mode", () => {
+    expect(epubSpreadSetting("single")).toBe("none");
+  });
+  it("lets epub.js decide by width in spread mode", () => {
+    expect(epubSpreadSetting("auto")).toBe("auto");
+  });
+});
 
 describe("computeReaderGap", () => {
   it("uses the book-spine gutter once a spread is wide enough", () => {
