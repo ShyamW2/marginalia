@@ -209,6 +209,8 @@ export function handleTouchMove(
   state: TouchGestureState,
   touches: TouchList,
   callbacks: TouchGestureCallbacks,
+  /** When the move happened (`eventTime`), for the release's velocity. */
+  at?: number,
 ): boolean {
   if (state.pinchIds) {
     const a = findTouch(touches, state.pinchIds[0]);
@@ -236,7 +238,7 @@ export function handleTouchMove(
     const t = findTouch(touches, state.singleId);
     if (t) {
       const v = callbacks.toViewport(t.clientX, t.clientY);
-      state.drag.move(v.x, v.y);
+      state.drag.move(v.x, v.y, at);
     }
     return true;
   }
@@ -296,11 +298,16 @@ export function handleTouchMove(
   return true;
 }
 
-export function handleTouchEnd(state: TouchGestureState, callbacks: TouchGestureCallbacks): void {
+export function handleTouchEnd(
+  state: TouchGestureState,
+  callbacks: TouchGestureCallbacks,
+  /** When the release happened (`eventTime`). */
+  at?: number,
+): void {
   if (state.drag) {
     // M50.5 B3: release. The gesture turns or falls back by the same
-    // threshold as the mouse's.
-    state.drag.end();
+    // threshold as the mouse's, or on a flick (M57).
+    state.drag.end(at);
     state.drag = null;
   }
   if (state.pinchIds) {

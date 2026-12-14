@@ -11718,3 +11718,55 @@ written) without the inspector.
   If the text is still buried on the iPad, the next candidate is the parent's SVG pane
   (`retintAll` re-adds the marks on open) rather than the iframe.
 
+
+## M57 — the page turn — 2026-12-14
+
+Driven against a second dev instance with a scratch data dir (API on 5195, Vite on 5193
+through a throwaway config), Alice imported, Playwright Chromium and WebKit at 1280×860, DPR 2.
+The operator's own app was not touched. Dev builds log `turn capture: ahead|fresh` and
+`turn release: …`, and the drives counted those lines.
+
+**Capture ahead works on the desktop.** Across 8 grabs (2 per engine × curl/slide), every
+grab used the capture taken while the page was idle. The `fresh` capture right after each
+curl grab is the back of the sheet, which is post-advance by design. Arrow-key turns 700 ms
+apart sometimes fell back to `fresh` in WebKit: at that pace the ahead capture (250 ms of
+quiet plus the capture) isn't ready, and the turn captures as it did before M57. That is the
+designed fallback, not a failure. *For the device:* whether steady reading lands inside the
+window is the runbook's M57 run, step 1.
+
+**The canvas showed before it had drawn.** Read while looking for the black frame. On
+registration `Scene3D` set the layer `visibility: visible` in the same React commit, but R3F
+renders on its next animation frame. In between, the layer showed whatever its buffer held:
+the previous turn's last frame, or (in WebKit) possibly a discarded buffer, which shows as
+black. Now `FirstFrameGate`, mounted inside the Canvas with the layers, flips visibility from
+the first `useFrame`, so the change lands in the paint of the frame R3F draws. Measured in the
+drive: fold mounted (canvas elevated) at ~110 ms, visible at ~310 ms in software-rendered
+Chromium, with the live page showing in between. The gap is the first fold's shader compile.
+WebKit's gap was 35–55 ms. **Not established:** whether this or an untextured mesh was the
+iPad's black. Both are closed: the turn also advances the page only after `PageFold3D`'s first
+drawn frame (`onFirstFrame`).
+
+**A click turn started on a degenerate cone.** `turnPageCurl` put the pointer exactly on the
+anchor, where `computeConeFold` returns null and nothing draws, then advanced the page. The
+first frame could therefore show the *next* page on the near leaf. It now starts at
+`syntheticHingePointer(…, 0)`, which is already floored a hair off the anchor.
+
+**Flick.** `decideTurnRelease` in `readerGeometry.ts`, with the TASKS numbers unchanged
+(0.6 px/ms, 4% progress, 80 ms window). A 76 px drag (2 cm on an iPad) released while moving
+commits in WebKit curl and slide and in Chromium slide. A slow one, held still for more than
+80 ms before release, always falls back. Two things the drive found:
+- **Velocity must use the event's own time.** The first version stamped samples when the
+  handler ran. Under a slow frame the release is handled late, and a hand still moving read as
+  stopped. Fixed: `eventTime(event)` uses `timeStamp`, converting a section-iframe touch from
+  that document's clock to the parent's. The mouse path and both touch paths pass it.
+- **Software-rendered Chromium curl never flicks in Playwright**, even after that fix.
+  Playwright waits for the renderer to acknowledge each synthetic move, so with ~100 ms frames
+  the input really is slow. A digitiser does not wait on frames, so this is not a finding
+  about the device.
+
+The curl's angular progress for a 76 px drag is 0.063, so the 4% floor applies there too.
+*Tuning is the device's job:* the dev log prints velocity, progress and the decision for
+every release.
+
+**Not done here:** frame-rate measurement (runbook step 5) and the snapshot probe at 2×
+(step 3), both of which need the iPad.

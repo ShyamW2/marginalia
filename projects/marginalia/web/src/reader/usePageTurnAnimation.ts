@@ -29,8 +29,23 @@ import {
   type FoldAnchor,
   type Point,
 } from "./pageFold.js";
-import { declaredTurnDirection, farLeafRect, nearLeafRect } from "./readerGeometry.js";
+import {
+  declaredTurnDirection,
+  decideTurnRelease,
+  eventTime,
+  farLeafRect,
+  nearLeafRect,
+  pushPointerSample,
+  releaseVelocityX,
+  type PointerSample,
+} from "./readerGeometry.js";
 import { useScene3DAvailable } from "../scene3d/Scene3D.js";
+import {
+  readCaptureKey,
+  sameCaptureKey,
+  watchPageChanges,
+  type CaptureKey,
+} from "./captureAhead.js";
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -67,6 +82,15 @@ const MAX_DRAW_MS = 33;
 /** …and never on fewer than this many drawn frames. A click turn draws ~25;
  * a two-frame flick must not be able to latch a downgrade for the session. */
 const MIN_DRAW_SAMPLES = 12;
+/** M57: how long the page has to sit unchanged before it is captured ahead of
+ * the next turn. Long enough that a burst of relayout (a section load, a
+ * resize, a run of highlight repaints) settles first; short enough that a
+ * reader paging steadily has the next capture ready before the next grab. */
+const CAPTURE_AHEAD_QUIET_MS = 250;
+/** M57: how long a turn waits for the fold's first textured frame before it
+ * advances the page anyway. A fold that never draws (a lost context mid-turn)
+ * must not stall the turn; this is the old behaviour's one frame, plus room. */
+const FIRST_FRAME_DEADLINE_MS = 250;
 /** Absolute ceiling on the turn lock. Nothing legitimate holds it this long;
  * a lock older than this is a bug, not a state, and the reader must not have
  * to reload to turn a page again. */
@@ -109,6 +133,8 @@ export const HINGE_ARC_RADIUS_MODE: ArcRadiusMode = "anchor";
 export const HINGE_UNROLL = true;
 const HINGE_ARC_CURVE = { start: 2.2, mid: 1.44, end: 0.4 };
 const HINGE_COMMIT_AT = 0.271;
+/** The slide's position threshold, in its own pixel-linear progress. */
+const SLIDE_COMMIT_AT = 0.35;
 const HINGE_SETTLE_SCALE = 1.7;
 const HINGE_COMMIT_SECONDS = 0.16 * HINGE_SETTLE_SCALE;
 const HINGE_SPRING_BACK_SECONDS = 0.18 * HINGE_SETTLE_SCALE;
@@ -207,8 +233,10 @@ type TurnRenderer = "instant" | "slide" | "curl";
 /** M50.5 B3: a live grab-drag, fed by whichever input is driving it. Moves
  * are in viewport px. `cancel` releases without turning. */
 export interface GrabDrag {
-  move: (clientX: number, clientY: number) => void;
-  end: () => void;
+  /** `t`: when the move happened, on this document's `performance.now()`
+   * clock (`eventTime`). Defaults to now. */
+  move: (clientX: number, clientY: number, t?: number) => void;
+  end: (t?: number) => void;
   cancel: () => void;
 }
 
@@ -247,6 +275,51 @@ export interface PageTurnAnimationOptions {
   pageFoldEnabled: boolean;
 }
 
+/** One capture of the card, before it becomes either renderer's departing
+ * page. See `captureCardParts`. */
+interface CardParts {
+  src: string;
+  layout: CardLayout;
+  paper: string | null;
+  cardRect: DOMRect;
+  contentWidth: number;
+}
+
+/**
+ * M57: the one capture taken ahead of a turn, and what each renderer makes of
+ * it. **Exactly one is kept** (NOTES "M54 long session" measured 1.26 GB held
+ * on the iPad, against a jetsam limit nobody knows): a new capture drops the
+ * old one before it starts, and `pagehide` drops it outright. The products
+ * are promises so a turn that arrives while one is decoding waits for it
+ * rather than decoding a second copy.
+ */
+interface AheadCapture {
+  key: CaptureKey;
+  generation: number;
+  parts: CardParts;
+  curl: Promise<HTMLCanvasElement | null> | null;
+  slide: Promise<HTMLImageElement | null> | null;
+}
+
+/** The curl's departing card, under the compose step's own deadline. */
+const composeWithDeadline = (parts: CardParts) =>
+  Promise.race([
+    composeCardSnapshot(parts.src, parts.layout, parts.paper),
+    new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), COMPOSE_TIMEOUT_MS);
+    }),
+  ]);
+/** The slide's departing card, decoded, under the same deadline. */
+const decodeWithDeadline = async (parts: CardParts) => {
+  const image = await Promise.race([
+    loadSnapshotImage(parts.src),
+    new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), COMPOSE_TIMEOUT_MS);
+    }),
+  ]);
+  return image?.naturalWidth ? image : null;
+};
+
 export function usePageTurnAnimation({
   rendererRef,
   containerRef,
@@ -274,6 +347,9 @@ export function usePageTurnAnimation({
    * (M27). Sampled per frame by `PageCurl`; see `backCardRef`. */
   getFoldBack: () => { image: HTMLCanvasElement; leafX: number } | null;
   handleDrawCost: (p90DrawMs: number, samples: number) => void;
+  /** M57: `PageFold3D`'s `onFirstFrame`. The turn advances the live page only
+   * once the fold has drawn over it. */
+  handleFoldFirstFrame: () => void;
   turnPage: (direction: "prev" | "next") => Promise<void>;
   /** M21 (AUDIO.md: "the slide, not M10's curl" for auto-turn-while-listening
    * — a turn every ~30s must never cost a snapshot capture that could stall
@@ -379,8 +455,10 @@ export function usePageTurnAnimation({
    * colour. `null` means "no snapshot-based turn is possible" — a failed
    * capture, a card that isn't laid out yet — and every caller degrades to
    * M7's dip.
+   *
+   * Always a new capture. `captureCardParts` below is what a turn calls.
    */
-  const captureCardParts = useCallback(async () => {
+  const captureFreshParts = useCallback(async (): Promise<CardParts | null> => {
     const container = containerRef.current;
     const card = cardRef.current;
     if (!container || !card) return null;
@@ -397,6 +475,80 @@ export function usePageTurnAnimation({
     };
   }, [containerRef, cardRef]);
 
+  // ── M57: capture ahead ─────────────────────────────────────────────────
+  // See captureAhead.ts for what makes a capture stale, and `AheadCapture`
+  // for why there is only ever one.
+  const aheadRef = useRef<AheadCapture | null>(null);
+  const aheadInflightRef = useRef<{
+    key: CaptureKey;
+    generation: number;
+    promise: Promise<AheadCapture | null>;
+    attempt: object;
+  } | null>(null);
+  /** Bumped by `watchPageChanges` whenever the page may draw differently. */
+  const generationRef = useRef(0);
+
+  const readKey = useCallback((): CaptureKey | null => {
+    const container = containerRef.current;
+    const card = cardRef.current;
+    const renderer = rendererRef.current;
+    if (!container || !card || !renderer) return null;
+    const loc = renderer.currentLocation();
+    const location = loc ? `${loc.sectionIndex}:${loc.offset}:${loc.cfi ?? ""}` : null;
+    return readCaptureKey(location, card, container, resolveCardPaper(card));
+  }, [containerRef, cardRef, rendererRef]);
+
+  /** The ahead capture, if it is still a true picture of the page now. */
+  const validAhead = useCallback(
+    (entry: AheadCapture | null, key: CaptureKey | null): AheadCapture | null =>
+      entry && entry.generation === generationRef.current && sameCaptureKey(entry.key, key)
+        ? entry
+        : null,
+    [],
+  );
+
+  /**
+   * What a turn calls. The ahead capture when it is valid; the one being taken
+   * right now when it will be; otherwise a fresh capture, exactly as before
+   * M57. The rects are measured now in every case: the key has already proved
+   * their sizes unchanged, and the card may have moved on screen.
+   */
+  const captureCardParts = useCallback(async (): Promise<
+    { parts: CardParts; ahead: AheadCapture | null } | null
+  > => {
+    const key = readKey();
+    let ahead = validAhead(aheadRef.current, key);
+    const inflight = aheadInflightRef.current;
+    if (
+      !ahead &&
+      inflight &&
+      inflight.generation === generationRef.current &&
+      sameCaptureKey(inflight.key, key)
+    ) {
+      ahead = validAhead(await inflight.promise, readKey());
+    }
+    if (import.meta.env.DEV) {
+      console.debug(`[marginalia] turn capture: ${ahead ? "ahead" : "fresh"}`);
+    }
+    if (ahead) {
+      const card = cardRef.current;
+      const container = containerRef.current;
+      if (card && container) {
+        return {
+          ahead,
+          parts: {
+            ...ahead.parts,
+            cardRect: card.getBoundingClientRect(),
+            contentWidth: container.getBoundingClientRect().width,
+          },
+        };
+      }
+    }
+    const parts = await captureFreshParts();
+    return parts ? { parts, ahead: null } : null;
+  }, [readKey, validAhead, captureFreshParts, cardRef, containerRef]);
+
+
   /**
    * The curl's departing card: the capture composited over the reader margin
    * into one canvas, plus the rects the fold's geometry is expressed in.
@@ -405,14 +557,16 @@ export function usePageTurnAnimation({
    * does (M10, PAGE_CURL.md §3): a stalled decode must never freeze reading.
    */
   const captureCard = useCallback(async () => {
-    const parts = await captureCardParts();
-    if (!parts) return null;
-    const image = await Promise.race([
-      composeCardSnapshot(parts.src, parts.layout, parts.paper),
-      new Promise<null>((resolve) => {
-        setTimeout(() => resolve(null), COMPOSE_TIMEOUT_MS);
-      }),
-    ]);
+    const taken = await captureCardParts();
+    if (!taken) return null;
+    const { parts, ahead } = taken;
+    let image: HTMLCanvasElement | null;
+    if (ahead) {
+      ahead.curl ??= composeWithDeadline(ahead.parts);
+      image = await ahead.curl;
+    } else {
+      image = await composeWithDeadline(parts);
+    }
     if (!image) return null;
     return { image, cardRect: parts.cardRect, contentWidth: parts.contentWidth };
   }, [captureCardParts]);
@@ -477,15 +631,17 @@ export function usePageTurnAnimation({
   const captureCardImage = useCallback(async (): Promise<
     (PageSlideState & { cardRect: DOMRect }) | null
   > => {
-    const parts = await captureCardParts();
-    if (!parts) return null;
-    const image = await Promise.race([
-      loadSnapshotImage(parts.src),
-      new Promise<null>((resolve) => {
-        setTimeout(() => resolve(null), COMPOSE_TIMEOUT_MS);
-      }),
-    ]);
-    if (!image?.naturalWidth) return null;
+    const taken = await captureCardParts();
+    if (!taken) return null;
+    const { parts, ahead } = taken;
+    let image: HTMLImageElement | null;
+    if (ahead) {
+      ahead.slide ??= decodeWithDeadline(ahead.parts);
+      image = await ahead.slide;
+    } else {
+      image = await decodeWithDeadline(parts);
+    }
+    if (!image) return null;
     return { image, layout: parts.layout, paper: parts.paper, cardRect: parts.cardRect };
   }, [captureCardParts]);
 
@@ -560,6 +716,145 @@ export function usePageTurnAnimation({
       );
     }
     if (p90DrawMs > MAX_DRAW_MS) lowFpsRef.current = true;
+  }, []);
+
+  // ── M57: when to capture ahead ────────────────────────────────────────
+  const resolveRendererRef = useRef(resolveRenderer);
+  resolveRendererRef.current = resolveRenderer;
+  const aheadTimerRef = useRef(0);
+
+  const dropAhead = useCallback(() => {
+    window.clearTimeout(aheadTimerRef.current);
+    aheadRef.current = null;
+    aheadInflightRef.current = null;
+  }, []);
+
+  /**
+   * Takes the ahead capture if the page is idle and the one held is stale.
+   * Never during a turn: the turn's own exit schedules the next one, once the
+   * page it landed on has settled. Never under reduced motion, which turns
+   * without a picture of the page.
+   */
+  const runAhead = useCallback(() => {
+    if (turnLockRef.current || document.visibilityState === "hidden") return;
+    const renderer = resolveRendererRef.current();
+    if (renderer === "instant") return;
+    const key = readKey();
+    if (!key) return;
+    const generation = generationRef.current;
+    const held = validAhead(aheadRef.current, key);
+    if (held) {
+      // Still true, but the reader may have switched renderers since: make
+      // sure the product the next turn will ask for is ready too.
+      if (renderer === "curl") held.curl ??= composeWithDeadline(held.parts);
+      else held.slide ??= decodeWithDeadline(held.parts);
+      return;
+    }
+    const inflight = aheadInflightRef.current;
+    if (inflight && inflight.generation === generation && sameCaptureKey(inflight.key, key)) return;
+
+    // Exactly one: the stale capture goes before the new one is taken.
+    aheadRef.current = null;
+    // Identifies this attempt, so a capture dropped or superseded while it was
+    // being taken never becomes the held one.
+    const attempt = {};
+    const promise = (async (): Promise<AheadCapture | null> => {
+      const parts = await captureFreshParts();
+      // Anything that changed while it was being taken makes it a picture of
+      // a page that is no longer there. That change has already scheduled
+      // the next attempt.
+      if (!parts || generationRef.current !== generation || !sameCaptureKey(key, readKey())) {
+        return null;
+      }
+      const entry: AheadCapture = { key, generation, parts, curl: null, slide: null };
+      if (renderer === "curl") entry.curl = composeWithDeadline(parts);
+      else entry.slide = decodeWithDeadline(parts);
+      await (entry.curl ?? entry.slide);
+      if (aheadInflightRef.current?.attempt !== attempt) return null; // dropped meanwhile
+      aheadRef.current = entry;
+      return entry;
+    })();
+    aheadInflightRef.current = { key, generation, promise, attempt };
+    void promise.finally(() => {
+      if (aheadInflightRef.current?.attempt === attempt) aheadInflightRef.current = null;
+    });
+  }, [readKey, validAhead, captureFreshParts]);
+
+  const scheduleAhead = useCallback(() => {
+    window.clearTimeout(aheadTimerRef.current);
+    aheadTimerRef.current = window.setTimeout(runAhead, CAPTURE_AHEAD_QUIET_MS);
+  }, [runAhead]);
+
+  // The page's own changes invalidate and reschedule. The container is a ref,
+  // so this re-checks it every render and re-attaches when it changes.
+  const watchedContainerRef = useRef<{ el: HTMLElement; stop: () => void } | null>(null);
+  useEffect(() => {
+    const el = containerRef.current;
+    if (watchedContainerRef.current?.el === el) return;
+    watchedContainerRef.current?.stop();
+    watchedContainerRef.current = null;
+    if (!el) return;
+    const stopWatching = watchPageChanges(el, () => {
+      generationRef.current += 1;
+      scheduleAhead();
+    });
+    const card = cardRef.current;
+    const resize = card ? new ResizeObserver(() => scheduleAhead()) : null;
+    if (card) resize?.observe(card);
+    watchedContainerRef.current = {
+      el,
+      stop: () => {
+        stopWatching();
+        resize?.disconnect();
+      },
+    };
+    scheduleAhead();
+  });
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") scheduleAhead();
+    };
+    // ⚠️ Dropped on `pagehide`, not merely left to go stale: a ~22 MB bitmap
+    // held by a backgrounded app is exactly what jetsam looks for.
+    window.addEventListener("pagehide", dropAhead);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("pagehide", dropAhead);
+      document.removeEventListener("visibilitychange", onVisible);
+      watchedContainerRef.current?.stop();
+      watchedContainerRef.current = null;
+      dropAhead();
+    };
+  }, [scheduleAhead, dropAhead]);
+
+  // A change of renderer (the reader's setting, or the low-fps guard) wants
+  // the other product of the same capture.
+  useEffect(() => {
+    scheduleAhead();
+  }, [pageTransition, spreadMode, scheduleAhead]);
+
+  // ── M57: the live page stays until the fold has drawn ─────────────────
+  const firstFrameRef = useRef<(() => void) | null>(null);
+  const handleFoldFirstFrame = useCallback(() => {
+    const resolve = firstFrameRef.current;
+    firstFrameRef.current = null;
+    resolve?.();
+  }, []);
+  /**
+   * Resolves once `PageFold3D` has drawn its first textured frame, so the
+   * rendition may advance under it. Arm it **before** `setCurl`, or a fold
+   * that draws in the very next frame can call back before anyone is
+   * listening. Bounded, so a fold that never draws cannot stall the turn.
+   */
+  const armFirstFoldFrame = useCallback(() => {
+    const drawn = new Promise<void>((resolve) => {
+      firstFrameRef.current = resolve;
+    });
+    return () =>
+      withDeadline(drawn, FIRST_FRAME_DEADLINE_MS).then(() => {
+        firstFrameRef.current = null;
+      });
   }, []);
 
   // M7's dip-and-recover slide — kept as the fallback under reduced motion,
@@ -638,8 +933,9 @@ export function usePageTurnAnimation({
       await work();
     } finally {
       turnLockRef.current = false;
+      scheduleAhead();
     }
-  }, []);
+  }, [scheduleAhead]);
 
   const turnPageSlideGuarded = useCallback(
     (direction: "prev" | "next") => withTurnLock(() => turnPageSlide(direction)),
@@ -690,10 +986,14 @@ export function usePageTurnAnimation({
       const anchor = defaultPinchForDirection(direction);
 
       turnProgress.set(0);
-      pointerRef.current = anchorPoint(anchor, leaf.width, leaf.height);
+      // M57: a hair off the anchor, not on it. On the anchor the cone is
+      // degenerate and the fold draws nothing, so the first frame would show
+      // the live page, which is about to be the *next* page.
+      pointerRef.current = syntheticHingePointer(anchor, leaf.width, leaf.height, 0);
       foldArcRef.current = hingeArcTarget(0, leaf.width, leaf.height);
       activeLeafXRef.current = leaf.x;
       readOrigin();
+      const firstFrame = armFirstFoldFrame();
       setCurl({
         image: card.image,
         anchor,
@@ -709,6 +1009,9 @@ export function usePageTurnAnimation({
       // not leave the snapshot mounted over a page the reader can no longer
       // turn.
       try {
+        // M57: the page under the fold changes only once the fold is drawn
+        // over it.
+        await firstFrame();
         await withDeadline(
           direction === "prev" ? renderer.prev() : renderer.next(),
           RENDITION_STEP_MS,
@@ -745,7 +1048,16 @@ export function usePageTurnAnimation({
         setCurl(null);
       }
     },
-    [turnProgress, turnPageSlide, spreadMode, captureCard, beginTurn, captureBackOfSheet, readOrigin],
+    [
+      turnProgress,
+      turnPageSlide,
+      spreadMode,
+      captureCard,
+      beginTurn,
+      captureBackOfSheet,
+      readOrigin,
+      armFirstFoldFrame,
+    ],
   );
 
   /**
@@ -824,9 +1136,10 @@ export function usePageTurnAnimation({
         else await turnPageSlide(direction);
       } finally {
         turnLockRef.current = false;
+        scheduleAhead();
       }
     },
-    [resolveRenderer, turnPageSlide, turnPageCurl, turnPageCardSlide],
+    [resolveRenderer, turnPageSlide, turnPageCurl, turnPageCardSlide, scheduleAhead],
   );
 
   // M20 "grab anywhere in the outer band": the 18px edgeGrab strips are
@@ -966,6 +1279,7 @@ export function usePageTurnAnimation({
         }
         const captured = await captureCard();
         if (!captured) return false;
+        const firstFrame = armFirstFoldFrame();
         setCurl({
           image: captured.image,
           anchor,
@@ -975,7 +1289,9 @@ export function usePageTurnAnimation({
           leafHeight: leaf.height,
           farX: far.x,
         });
-        await nextFrame();
+        // M57: the rendition advances under the fold only once the fold has
+        // drawn, so the live page is what shows until then.
+        await firstFrame();
         return true;
       };
 
@@ -991,8 +1307,14 @@ export function usePageTurnAnimation({
         if (!useSlide) captureBackOfSheet(token, direction, cardRect, contentWidth);
       });
 
-      const onMove = (clientX: number, clientY: number) => {
+      // M57: the pointer's recent path, for the release's velocity — a flick
+      // turns the page however little of it has moved (`decideTurnRelease`).
+      const samples: PointerSample[] = [];
+      pushPointerSample(samples, { x: declared.x, y: declared.y, t: performance.now() });
+
+      const onMove = (clientX: number, clientY: number, t: number = performance.now()) => {
         if (finished) return;
+        pushPointerSample(samples, { x: clientX, y: clientY, t });
         const { x: px, y: py } = foldPointerFor(clientX, clientY);
         pointerRef.current = { x: px, y: py };
         // Progress follows the *pointer*, not any constrained fold point: an
@@ -1046,7 +1368,7 @@ export function usePageTurnAnimation({
        * finger arrived, so the touch is a pinch now, not a page turn (M31 C6).
        * The sheet falls back as a short drag's would.
        */
-      const onUp = async (cancelled = false) => {
+      const onUp = async (cancelled = false, releasedAt: number = performance.now()) => {
         if (finished) return;
         finished = true;
         detach();
@@ -1057,7 +1379,26 @@ export function usePageTurnAnimation({
 
           const releasePointer = pointerRef.current;
           const startProgress = turnProgress.get();
-          const shouldCommit = !cancelled && ready && startProgress > 0.35;
+          // Measured at the release, not after the awaits above: a capture
+          // that kept the release waiting must not make the hand look still.
+          const velocityX = releaseVelocityX(samples, releasedAt);
+          const slideRelease = decideTurnRelease({
+            direction,
+            progress: startProgress,
+            commitAt: SLIDE_COMMIT_AT,
+            velocityX,
+          });
+          const shouldCommit = !cancelled && ready && slideRelease.commit;
+          // For tuning the flick on the device (TASKS.md M57): what the
+          // release measured, and what it decided.
+          const logRelease = (progress: number, commit: boolean) => {
+            if (!import.meta.env.DEV) return;
+            console.debug(
+              `[marginalia] turn release: ${useSlide ? "slide" : "curl"} v=${velocityX.toFixed(2)}px/ms ` +
+                `progress=${progress.toFixed(3)} samples=${samples.length} → ${commit ? "commit" : "back"}`,
+            );
+          };
+          if (useSlide) logRelease(startProgress, shouldCommit);
           // Shared by both renderers' spring-backs. By CFI, not by a blind
           // step: at a section boundary epub.js's own step back does not
           // always land where the drag began (decisions.md 2026-08-03).
@@ -1071,7 +1412,7 @@ export function usePageTurnAnimation({
           if (shouldCommit && useSlide) {
             await withDeadline(
               animate(turnProgress, 1, {
-                duration: 0.16,
+                duration: 0.16 * slideRelease.settleScale,
                 ease: "easeOut",
                 onUpdate: (v) => applyStageOffset(slideOffsetPx(direction, cardWidth, v)),
               }),
@@ -1108,7 +1449,14 @@ export function usePageTurnAnimation({
             // be conflated.
             const release = hingeRelease(anchor, releasePointer, leaf.width, leaf.height);
             if (release) {
-              const hingeCommit = !cancelled && release.progress > HINGE_COMMIT_AT;
+              const hingeDecision = decideTurnRelease({
+                direction,
+                progress: release.progress,
+                commitAt: HINGE_COMMIT_AT,
+                velocityX,
+              });
+              const hingeCommit = !cancelled && hingeDecision.commit;
+              logRelease(release.progress, hingeCommit);
               const sweep = hingeCommit ? release.toTurned : release.toRest;
               // Captured once at release, not read live off the curve for the
               // rest of the settle: a mid-settle arc change would jump the
@@ -1124,7 +1472,9 @@ export function usePageTurnAnimation({
               if (!hingeCommit && advanced) await withDeadline(stepBack(), RENDITION_STEP_MS);
               await withDeadline(
                 animate(0, 1, {
-                  duration: hingeCommit ? HINGE_COMMIT_SECONDS : HINGE_SPRING_BACK_SECONDS,
+                  duration: hingeCommit
+                    ? HINGE_COMMIT_SECONDS * hingeDecision.settleScale
+                    : HINGE_SPRING_BACK_SECONDS,
                   ease: "easeOut",
                   onUpdate: (t) => {
                     pointerRef.current = hingeSettlePointer(release, sweep * t);
@@ -1160,6 +1510,7 @@ export function usePageTurnAnimation({
           setCurl(null);
           setGestureActive(false);
           turnLockRef.current = false;
+          scheduleAhead();
         }
       };
 
@@ -1188,7 +1539,7 @@ export function usePageTurnAnimation({
 
       return {
         move: onMove,
-        end: () => void onUp(),
+        end: (t?: number) => void onUp(false, t),
         cancel: () => void onUp(true),
       };
     },
@@ -1206,6 +1557,8 @@ export function usePageTurnAnimation({
       cardRef,
       rendererRef,
       readOrigin,
+      scheduleAhead,
+      armFirstFoldFrame,
     ],
   );
 
@@ -1222,8 +1575,8 @@ export function usePageTurnAnimation({
       down: { x: number; y: number },
       declared: { x: number; y: number },
     ) => {
-      const onMove = (event: PointerEvent) => drag?.move(event.clientX, event.clientY);
-      const onUp = () => drag?.end();
+      const onMove = (event: PointerEvent) => drag?.move(event.clientX, event.clientY, eventTime(event));
+      const onUp = (event: Event) => drag?.end(eventTime(event));
       const detach = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
@@ -1361,6 +1714,7 @@ export function usePageTurnAnimation({
     getFoldOrigin,
     getFoldBack,
     handleDrawCost,
+    handleFoldFirstFrame,
     turnPage,
     turnPageSlide,
     turnPageSlideGuarded,

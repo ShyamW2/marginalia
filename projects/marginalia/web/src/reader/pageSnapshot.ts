@@ -70,10 +70,18 @@ import { recordSnapshotDebug } from "./snapshotDebug.js";
 // released. Race a hard deadline instead.
 const CAPTURE_TIMEOUT_MS = 700;
 
-// The curl only needs to look sharp for ~400ms of animation, not to be
-// print-quality, and full retina resolution measurably slows both the
-// rasterization and the per-band blits for no visible benefit.
-const MAX_CAPTURE_SCALE = 1.5;
+// The capture is drawn at the screen's own density, capped at 2.
+//
+// It used to be capped at 1.5, on the grounds that the curl only shows for
+// ~400ms and full retina "measurably slows the rasterization and the per-band
+// blits". Both reasons have lapsed. The per-band blits went with canvas 2D
+// (the fold is a WebGL mesh since M27, one texture upload per turn). And M57
+// captures ahead, while the page is idle, so the rasterization is no longer
+// on the turn's critical path. What was left was the cost: on a 2x screen the
+// slide's departing page is a 1.5x bitmap scaled up, and its text goes soft
+// the moment a turn starts (TASKS.md M57). One 2x spread on the largest iPad
+// is ~22 MB, and M57 keeps exactly one.
+const MAX_CAPTURE_SCALE = 2;
 
 /**
  * The window the snapshot depicts, and where it sits in the laid-out content.

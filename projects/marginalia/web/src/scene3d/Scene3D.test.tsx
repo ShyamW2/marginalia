@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import {
   Scene3DProvider,
   useScene3DAvailable,
@@ -33,6 +33,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// Frame callbacks registered through the mocked `useFrame`, run by `runFrame`
+// (there is no real frame loop under jsdom). `vi.hoisted` because `vi.mock`
+// factories are hoisted above every ordinary declaration in the file.
+const frameCallbacks = vi.hoisted(() => new Set<{ current: () => void }>());
+function runFrame() {
+  act(() => {
+    for (const cb of [...frameCallbacks]) cb.current();
+  });
+}
+
 // The real Canvas needs a WebGL context jsdom can't provide. The seam's own
 // logic — one canvas, layer registration, reduced-motion and context-lost
 // gating — doesn't depend on anything three.js actually draws, so a stand-in
@@ -60,9 +70,18 @@ vi.mock("@react-three/fiber", () => ({
   },
   // Every layer is wrapped in a `FadingLayer`, which subscribes to the frame
   // loop so it can walk its own materials while a fade runs. There is no frame
-  // loop here and nothing to walk; what this file tests is which layers exist,
-  // which is decided before any of that.
-  useFrame: () => {},
+  // loop here; callbacks are collected and run only when a test calls
+  // `runFrame` (M57: the layer is shown by its first drawn frame).
+  useFrame: (cb: () => void) => {
+    const ref = useRef(cb);
+    ref.current = cb;
+    useEffect(() => {
+      frameCallbacks.add(ref);
+      return () => {
+        frameCallbacks.delete(ref);
+      };
+    }, []);
+  },
 }));
 
 // The shared lights reach into real three.js objects through refs (sizing the
@@ -147,6 +166,7 @@ describe("Scene3DProvider", () => {
     const { rerender } = render(<Toggle show={true} />);
     await waitFor(() => expect(document.querySelectorAll("canvas")).toHaveLength(1));
     expect(document.querySelector("canvas")?.dataset.frameloop).toBe("always");
+    runFrame();
     expect(canvasLayer()?.style.visibility).toBe("visible");
 
     rerender(<Toggle show={false} />);
@@ -163,6 +183,22 @@ describe("Scene3DProvider", () => {
     rerender(<Toggle show={true} />);
     await waitFor(() => expect(document.querySelector("canvas")?.dataset.frameloop).toBe("always"));
     expect(document.querySelectorAll("canvas")).toHaveLength(1);
+    // M57: not until a frame has been drawn for the returning layer. Until
+    // then the buffer still holds the last thing it presented.
+    expect(canvasLayer()?.style.visibility).toBe("hidden");
+    runFrame();
+    expect(canvasLayer()?.style.visibility).toBe("visible");
+  });
+
+  it("shows a newly registered layer only from the first frame drawn for it (M57)", async () => {
+    render(
+      <Scene3DProvider>
+        <Registrar id="page-fold" />
+      </Scene3DProvider>,
+    );
+    await waitFor(() => expect(document.querySelector("canvas")?.dataset.frameloop).toBe("always"));
+    expect(canvasLayer()?.style.visibility).toBe("hidden");
+    runFrame();
     expect(canvasLayer()?.style.visibility).toBe("visible");
   });
 

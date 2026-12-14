@@ -509,6 +509,16 @@ Not yet root-caused. ⚠️ Do not guess it in the fix; M31 §0h carries the ins
 and the known-good fallback. When it is solved, this section becomes the fifth entry in the
 list above.
 
+### Captured ahead, at 2× (M57, 2026-12-14)
+
+The capture no longer runs when a turn starts. `usePageTurnAnimation` takes it while the page
+is idle and keeps exactly one. `captureAhead.ts` decides whether that capture still shows the
+page: a key read at turn time plus observers on the container and the section document. **It
+is the same `capturePageSnapshot`.** Nothing about the four failures above changed, and a
+faster "copy the last capture" path is exactly what this section warns against. The density
+cap is now 2 (was 1.5), and consumers still read the scale back from the bitmap. When no valid
+capture is held, a turn captures as it always did. Rulings: decisions.md 2026-12-14 (M57).
+
 ### The harness is still the place to judge the look
 
 `web/harness/pageFold.html` imports `pageFold.ts` straight from source, paints a synthetic

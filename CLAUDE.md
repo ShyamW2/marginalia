@@ -184,6 +184,8 @@ doc), never by drift.
    because it is sticky, an **idle layer is hidden, not merely stopped**: WebGL keeps
    showing the last frame it drew, so a canvas that only stops rendering leaves the room
    you left painted over the room you went to (2026-08-13, found live).
+   The other half, 2026-12-14 (M57): a layer that becomes active is **shown by the first
+   frame drawn for it**, not by its registration, or the buffer's last frame flashes first.
    *Amended 2026-08-13 (M23 §D):* the shelf is the second camera on this seam and the
    worked example of "consumers bring their own camera, never their own units" — the Desk
    looks *down* at `y = 0`, the shelf looks *along −Z* at `z = 0`, same units, same 1:1

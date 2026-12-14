@@ -155,6 +155,11 @@ export interface PageFold3DProps {
    * the same statistic, in the same unit, as the 2D painter's, so the low-fps
    * rung means the same thing for both renderers. */
   onDrawCost?: (p90DrawMs: number, samples: number) => void;
+  /** M57: called once, from the first frame that draws the sheet. The draw
+   * itself happens after `useFrame` in the same animation frame, so anything
+   * that awaits this runs once the textured sheet is in the buffer. The
+   * turn waits on it before it changes the page underneath. */
+  onFirstFrame?: () => void;
 }
 
 /**
@@ -291,6 +296,7 @@ function FoldLayer({ image, anchor, leafWidth, leafHeight, leafX, stageWidth, la
   const sheet = useMemo(() => makeSheet(), []);
   const shadow = useMemo(() => makeShadow(), []);
   const costs = useRef<number[]>([]);
+  const reportedFirstFrame = useRef(false);
 
   useEffect(() => {
     sheet.material.uniforms.frontMap!.value = frontTexture;
@@ -386,6 +392,10 @@ function FoldLayer({ image, anchor, leafWidth, leafHeight, leafX, stageWidth, la
     );
     writeShadow(shadow.geometry, mesh);
     costs.current.push(performance.now() - startedAt);
+    if (!reportedFirstFrame.current) {
+      reportedFirstFrame.current = true;
+      props.onFirstFrame?.();
+    }
   });
 
   return (

@@ -262,3 +262,142 @@ export function farLeafRect(
     direction === "next" ? "prev" : "next",
   );
 }
+
+/**
+ * M57: how far back a release looks to measure its speed. Long enough to
+ * average over a few touch samples (~16 ms apart on a 60 Hz digitiser), short
+ * enough that a drag which slowed to a stop before letting go reads as slow.
+ */
+export const RELEASE_VELOCITY_WINDOW_MS = 80;
+/** M57: a release this fast in the turn's direction commits, wherever it is.
+ * px/ms of pointer travel. A starting point, tuned on the iPad (TASKS.md M57). */
+export const FLICK_VELOCITY_PX_PER_MS = 0.6;
+/** M57: …provided the turn has got at least this far, in the renderer's own
+ * progress coordinate. Stops a twitch at the grab from turning the page. */
+export const FLICK_MIN_PROGRESS = 0.04;
+/** M57: the shortest a flicked settle may get, as a fraction of its normal
+ * duration, so a very fast flick still reads as a page landing, not a cut. */
+export const FLICK_MIN_SETTLE_SCALE = 0.4;
+
+/**
+ * When an input event happened, in **this** document's `performance.now()`
+ * clock. Not when its handler ran: a release handled late because a frame ran
+ * long must not read as a hand that had stopped (M57, found driving the flick
+ * under a software-rendered fold).
+ *
+ * A touch inside the section iframe is stamped on *that* document's clock,
+ * whose origin is its own, so the two time origins are reconciled. Falls back
+ * to now when the event carries no usable stamp.
+ */
+export function eventTime(event: Event): number {
+  const stamp = event.timeStamp;
+  if (!(stamp > 0)) return performance.now();
+  const view = (event as UIEvent).view;
+  const origin = view?.performance?.timeOrigin;
+  if (view && view !== window && typeof origin === "number") {
+    return stamp + (origin - performance.timeOrigin);
+  }
+  return stamp;
+}
+
+export interface PointerSample {
+  x: number;
+  y: number;
+  /** ms, any monotonic clock — only differences are used. */
+  t: number;
+}
+
+/**
+ * Keeps the samples a release velocity needs: everything inside the window,
+ * plus the newest sample before it, so the window always has a start point
+ * even when the pointer has been still for longer than the window.
+ * Mutates and returns `samples`; the gesture keeps one array per drag.
+ */
+export function pushPointerSample(
+  samples: PointerSample[],
+  sample: PointerSample,
+  windowMs: number = RELEASE_VELOCITY_WINDOW_MS,
+): PointerSample[] {
+  samples.push(sample);
+  const cutoff = sample.t - windowMs;
+  let firstInside = samples.findIndex((s) => s.t >= cutoff);
+  if (firstInside === -1) firstInside = samples.length - 1;
+  const keepFrom = Math.max(0, firstInside - 1);
+  if (keepFrom > 0) samples.splice(0, keepFrom);
+  return samples;
+}
+
+/**
+ * The pointer's horizontal velocity at release, in px/ms, over the last
+ * `windowMs`. Positive is rightward.
+ *
+ * Measured from the oldest sample still inside the window (or the one just
+ * before it, when the window holds only one), not fitted: the question is
+ * only "was the hand moving fast when it let go", and a two-point slope over
+ * ~80 ms answers it without a least-squares fit's sensitivity to the jitter
+ * of a single late sample.
+ *
+ * `releaseT` is when the release happened. A pointer that stopped moving and
+ * then lifted has its last sample well before the release, so the stillness
+ * counts: velocity is distance over the time **to the release**, not to the
+ * last move. Zero with fewer than two samples.
+ */
+export function releaseVelocityX(
+  samples: readonly PointerSample[],
+  releaseT: number,
+  windowMs: number = RELEASE_VELOCITY_WINDOW_MS,
+): number {
+  if (samples.length < 2) return 0;
+  const last = samples[samples.length - 1]!;
+  const cutoff = releaseT - windowMs;
+  let start = samples.findIndex((s) => s.t >= cutoff);
+  if (start === -1 || start === samples.length - 1) start = Math.max(0, samples.length - 2);
+  const first = samples[start]!;
+  const dt = Math.max(releaseT, last.t) - first.t;
+  if (!(dt > 0)) return 0;
+  // A sample older than the window says nothing about the release: the hand
+  // that last moved before it was holding still.
+  if (last.t < cutoff) return 0;
+  return (last.x - first.x) / dt;
+}
+
+export interface TurnReleaseDecision {
+  commit: boolean;
+  /** Multiplies the renderer's settle duration. 1 unless a flick committed. */
+  settleScale: number;
+}
+
+/**
+ * M57: does a released turn commit, and how fast does it land. One rule for
+ * every turn that is dragged: the curl, the slide, and M59's scrubbed close.
+ *
+ * A release commits when it is past the renderer's own position threshold
+ * (`commitAt`, in its own progress coordinate) **or** when it is moving at
+ * `FLICK_VELOCITY_PX_PER_MS` or more in the turn's direction with at least
+ * `FLICK_MIN_PROGRESS` done. A `next` turn travels left, so its forward
+ * velocity is `-velocityX`.
+ *
+ * A flick also shortens the settle, in proportion to how much faster than the
+ * flick threshold it was, down to `FLICK_MIN_SETTLE_SCALE`, so a fast flick
+ * never lands in slow motion. A release that commits on position alone keeps
+ * the normal duration.
+ */
+export function decideTurnRelease({
+  direction,
+  progress,
+  commitAt,
+  velocityX,
+}: {
+  direction: "prev" | "next";
+  progress: number;
+  commitAt: number;
+  velocityX: number;
+}): TurnReleaseDecision {
+  const forward = direction === "next" ? -velocityX : velocityX;
+  const flicked = forward >= FLICK_VELOCITY_PX_PER_MS && progress >= FLICK_MIN_PROGRESS;
+  const commit = progress > commitAt || flicked;
+  const settleScale = flicked
+    ? Math.max(FLICK_MIN_SETTLE_SCALE, Math.min(1, FLICK_VELOCITY_PX_PER_MS / forward))
+    : 1;
+  return { commit, settleScale: commit ? settleScale : 1 };
+}

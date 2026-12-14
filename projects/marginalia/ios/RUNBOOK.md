@@ -165,3 +165,29 @@ _Re-check after the 2026-12-14 fixes (steps 1, 3 and 5 changed):_
 
   Tapping a bare highlight still asks "Add … to this annotation?".
 
+## The M57 run: the page turn
+
+Build with `pnpm sync` and run from Xcode, with Safari's Web Inspector attached to the app.
+Screen-record at 60 fps for steps 1, 2 and 4, and step through the recording frame by
+frame. Record the answers in NOTES.md "M57". The console lines quoted below come from dev
+builds only.
+
+1. **No flash.** In curl mode, read normally and turn 20 pages by dragging, then 20 in slide
+   mode. No turn shows a black frame, a soft frame or the next page before the sheet lifts.
+   In the console, count `turn capture: ahead` against `turn capture: fresh` at the grab. The
+   `fresh` right after each curl grab is the back of the sheet; ignore it. If grabs during
+   steady reading are mostly `fresh`, record how long you were on each page.
+2. **After a change.** Add a highlight, change the theme, change the font size, rotate. Each
+   time, turn at once: the departing page must show the change. A stale page here is a
+   correctness bug. Record which change it followed.
+3. **Sharp text.** Run `await __marginaliaSnapshotProbe()` and record the JSON (the capture is
+   now at 2×). Mid-slide, the departing page's text is as sharp as at rest.
+4. **Flick.** In both modes, a quick 2 cm flick turns the page, and a slow 2 cm drag falls
+   back. Each release logs `turn release: <mode> v=… progress=… → commit|back`. If a flick
+   you meant falls back, or a drag you didn't mean commits, record the line. The numbers
+   (0.6 px/ms, 4%) are tuned from those lines, and the final values go into TASKS.md M57.
+5. **Frame rate.** In Timelines (JavaScript & Events, Layout & Rendering, Rendering Frames),
+   record one curl and one slide drag. For frames over 16.7 ms, record where the time goes:
+   script, React renders, layout, or texture upload. Note whether the first curl of a session
+   is slower than later ones (the shader compiles once).
+

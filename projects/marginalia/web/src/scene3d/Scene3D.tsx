@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -235,6 +236,31 @@ export function Scene3DProvider({ children }: { children: ReactNode }) {
   }, [hasLayers]);
   const shouldMount = everRegistered && canRender;
 
+  // M57: **the layer is shown by the first frame drawn for it, not by the
+  // registration.** Registering flips `frameloop` to "always", but R3F renders
+  // on its own next animation frame. Until then the drawing buffer still holds
+  // whatever it last presented (the previous turn's last frame, or the Desk),
+  // and WebKit may show a buffer it has discarded as black. Showing the layer
+  // in the same React commit as the registration put that on screen for a
+  // frame at the start of every page turn. `FirstFrameGate` (inside the
+  // Canvas, mounted with the layers it gates) makes it visible from the frame
+  // R3F actually renders. The write is direct, so it lands in that frame's
+  // paint, and the state follows it so React never writes it back.
+  const layerRef = useRef<HTMLDivElement>(null);
+  const shownRef = useRef(false);
+  const [shown, setShown] = useState(false);
+  useLayoutEffect(() => {
+    if (hasLayers) return;
+    shownRef.current = false;
+    setShown(false);
+  }, [hasLayers]);
+  const showLayer = useCallback(() => {
+    if (shownRef.current) return;
+    shownRef.current = true;
+    if (layerRef.current) layerRef.current.style.visibility = "visible";
+    setShown(true);
+  }, []);
+
   // Read by the context-lost handler to tell a real loss (the GPU took the
   // context away while we were using it) from our own teardown (reduced
   // motion turned on, or the app is unmounting) — the latter must not latch.
@@ -287,6 +313,7 @@ export function Scene3DProvider({ children }: { children: ReactNode }) {
       {children}
       {shouldMount && (
         <div
+          ref={layerRef}
           className={styles.canvasLayer}
           aria-hidden="true"
           // The layering contract's one exception, and the whole of it lives in
@@ -310,7 +337,7 @@ export function Scene3DProvider({ children }: { children: ReactNode }) {
           // happens in the same commit as the faded layer being dropped — a
           // 380ms fade back *up* of whatever the canvas draws next.
           style={{
-            visibility: hasLayers ? "visible" : "hidden",
+            visibility: hasLayers && shown ? "visible" : "hidden",
             opacity: fadeMs === null ? 1 : 0,
             transition: fadeMs === null ? "none" : `opacity ${fadeMs}ms ease-out`,
           }}
@@ -349,11 +376,20 @@ export function Scene3DProvider({ children }: { children: ReactNode }) {
                 {layers[id]}
               </FadingLayer>
             ))}
+            {/* Keyed on the layer set, so it mounts in the same R3F commit as
+                the layers it shows, and its first frame is theirs. */}
+            {hasLayers && <FirstFrameGate key={layerIds.join("|")} onFrame={showLayer} />}
           </Canvas>
         </div>
       )}
     </Scene3DContext.Provider>
   );
+}
+
+/** See `showLayer` in `Scene3DProvider`. Draws nothing. */
+function FirstFrameGate({ onFrame }: { onFrame: () => void }) {
+  useFrame(() => onFrame());
+  return null;
 }
 
 interface MaterialState {

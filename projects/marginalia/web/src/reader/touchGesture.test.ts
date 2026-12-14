@@ -64,13 +64,15 @@ describe("touch state machine (M31 C, M50.5 B3)", () => {
     expect(handleTouchMove(state, touches({ x: 388, y: 302 }), callbacks)).toBe(true);
     expect(callbacks.beginDrag).toHaveBeenCalledWith("next", { x: 400, y: 300 }, { x: 388, y: 302 });
 
-    expect(handleTouchMove(state, touches({ x: 250, y: 310 }), callbacks)).toBe(true);
-    expect(handleTouchMove(state, touches({ x: 120, y: 330 }), callbacks)).toBe(true);
-    expect(drag.move).toHaveBeenNthCalledWith(1, 250, 310);
-    expect(drag.move).toHaveBeenNthCalledWith(2, 120, 330);
+    expect(handleTouchMove(state, touches({ x: 250, y: 310 }), callbacks, 1000)).toBe(true);
+    expect(handleTouchMove(state, touches({ x: 120, y: 330 }), callbacks, 1016)).toBe(true);
+    // M57: each move carries when it happened, for the release's velocity.
+    expect(drag.move).toHaveBeenNthCalledWith(1, 250, 310, 1000);
+    expect(drag.move).toHaveBeenNthCalledWith(2, 120, 330, 1016);
 
-    handleTouchEnd(state, callbacks);
+    handleTouchEnd(state, callbacks, 1030);
     expect(drag.end).toHaveBeenCalledOnce();
+    expect(drag.end).toHaveBeenCalledWith(1030);
     expect(drag.cancel).not.toHaveBeenCalled();
     expect(callbacks.onTap).not.toHaveBeenCalled();
     expect(callbacks.beginDrag).toHaveBeenCalledOnce();
@@ -96,7 +98,7 @@ describe("touch state machine (M31 C, M50.5 B3)", () => {
     handleTouchMove(state, touches({ x: 280, y: 200 }), callbacks);
     handleTouchMove(state, touches({ x: 200, y: 210 }), callbacks);
     expect(callbacks.beginDrag).toHaveBeenCalledWith("next", { x: 400, y: 250 }, { x: 380, y: 250 });
-    expect(drag.move).toHaveBeenCalledWith(300, 260);
+    expect(drag.move).toHaveBeenCalledWith(300, 260, undefined);
   });
 
   it("a live selection disarms the drag for the rest of that touch (C5)", () => {

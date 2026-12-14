@@ -6590,3 +6590,34 @@ banner would still be over the text wherever it was left. While the mode is on, 
 controls slide out and the banner takes their slot. In fullscreen it is portaled to `<body>` at
 z 970, between the turning page (960) and a modal (1000). The link-quote row in
 ReaderView.module.css's z-table is gone, because the banner no longer lives in `.stage`.
+
+## 2026-12-14 (M57) — the page is captured ahead of the turn; the shared canvas is shown by its first drawn frame
+
+**Capture ahead.** The departing page's snapshot is taken while the page sits idle, not when
+the gesture starts. It goes through the same `capturePageSnapshot`: PAGE_CURL.md §5's
+failures all came from a cheaper copy. A capture is used only if a key read at turn time
+matches (location, card and column sizes, scroll offset, density, paper) **and** no observer on
+the container or section document has fired since. The observers err towards invalidating,
+because a spurious recapture costs idle CPU and a missed one shows the wrong page. Exactly one
+capture is held, and `pagehide` drops it, for the jetsam reason in NOTES "M54 long session".
+A turn that finds no valid capture takes a fresh one, as before M57. *Cost accepted:* about one
+idle capture after every turn and every page change (110–200 ms of main thread on the iPad,
+measured in M50.5), plus one per invalidation burst. A highlight that repaints every sentence
+while audio plays would recapture once per sentence. Revisit if Timelines shows it.
+
+**Capture density** goes from a 1.5× cap to `devicePixelRatio` capped at 2. The 1.5 cap was
+for canvas 2D's per-band blits and an on-path rasterization, and capture-ahead and the WebGL
+fold have retired both.
+
+**An amendment to settled decision 14's 2026-08-13 rule** ("an idle layer is hidden, not
+merely stopped"). The other half is now also a rule: **a layer that becomes active is shown by
+the first frame drawn for it, not by its registration.** Showing it in the registering commit
+put the buffer's last frame on screen for one frame, possibly black in WebKit, at the start of
+every page turn. It applies to every consumer, the Desk included. The cost is that the 3D
+appears one rendered frame later, over the 2D presentation each surface already has under
+it.
+
+**The flick** (`decideTurnRelease`): a release commits past the renderer's position threshold
+or at ≥ 0.6 px/ms in the turn's direction with ≥ 4% progress, and a flick shortens the settle.
+Velocity is measured on event timestamps. One function serves the curl, the slide and M59's
+close.

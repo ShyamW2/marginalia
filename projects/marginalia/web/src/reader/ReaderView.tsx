@@ -136,6 +136,7 @@ import {
 } from "./bookPages.js";
 import {
   TOUCH_EDGE_PX,
+  eventTime,
   NATIVE_PDF_MARGIN_PX,
   READER_MARGIN_PX,
   turnZoneForVisibleX,
@@ -637,6 +638,7 @@ export function ReaderView({
     getFoldOrigin,
     getFoldBack,
     handleDrawCost,
+    handleFoldFirstFrame,
     turnPage,
     turnPageSlideGuarded,
     turnPageSlideToSectionGuarded,
@@ -1756,12 +1758,12 @@ export function ReaderView({
       handleTouchStart(stageTouchRef.current, event.touches, stageTouchCallbacks());
     }
     function onMove(event: TouchEvent) {
-      if (handleTouchMove(stageTouchRef.current, event.touches, stageTouchCallbacks())) {
+      if (handleTouchMove(stageTouchRef.current, event.touches, stageTouchCallbacks(), eventTime(event))) {
         event.preventDefault();
       }
     }
-    function onEnd() {
-      handleTouchEnd(stageTouchRef.current, stageTouchCallbacks());
+    function onEnd(event: TouchEvent) {
+      handleTouchEnd(stageTouchRef.current, stageTouchCallbacks(), eventTime(event));
     }
     function onCancel() {
       handleTouchCancel(stageTouchRef.current, stageTouchCallbacks());
@@ -2551,11 +2553,11 @@ export function ReaderView({
     doc.addEventListener(
       "touchmove",
       (event) => {
-        if (handleTouchMove(state, event.touches, callbacks())) event.preventDefault();
+        if (handleTouchMove(state, event.touches, callbacks(), eventTime(event))) event.preventDefault();
       },
       { passive: false },
     );
-    doc.addEventListener("touchend", () => handleTouchEnd(state, callbacks()), {
+    doc.addEventListener("touchend", (event) => handleTouchEnd(state, callbacks(), eventTime(event)), {
       passive: true,
     });
     doc.addEventListener(
@@ -4385,6 +4387,7 @@ export function ReaderView({
                   unrollPastBinding={HINGE_UNROLL}
                   getBack={getFoldBack}
                   onDrawCost={handleDrawCost}
+                  onFirstFrame={handleFoldFirstFrame}
                 />
               </>
             )}

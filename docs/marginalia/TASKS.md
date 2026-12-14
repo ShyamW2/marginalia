@@ -4121,7 +4121,7 @@ Metal backend), and the curl is already a WebGL mesh (`PageFold3D`). The GPU isn
 problem. The costs found so far are CPU work at the start of each gesture, and the capture
 resolution.
 
-- [ ] **No flash when a turn starts.** *Cause (by reading):* the snapshot is captured *when
+- [x] **No flash when a turn starts.** *Cause (by reading):* the snapshot is captured *when
       the gesture begins*. `usePageTurnAnimation.ts`'s `captureCardParts` calls
       `capturePageSnapshot`, then a foreignObject decode and a compose run, each under a
       timeout. Until that finishes the stage has nothing to show, which is the black frame
@@ -4137,15 +4137,34 @@ resolution.
       ⚠️ NOTES "M54 long session" measured 1.26 GB held, and the jetsam limit is unknown. One
       2× spread on the largest iPad is about 22 MB. Keep **exactly one** capture, and drop it
       on `pagehide`.
-- [ ] **Text stays sharp mid-slide.** *Cause:* `MAX_CAPTURE_SCALE = 1.5`
+      _Built 2026-12-14, desktop-verified; the iPad check is the runbook's M57 run, steps 1–2._
+      _(1) `reader/captureAhead.ts` decides whether a held capture is still true: a key read at
+      use time (location, card and column sizes, scroll offset, density, paper) plus a
+      generation that observers on the container and the section document bump. The capture
+      itself is the unchanged `capturePageSnapshot`. Taken after 250 ms of quiet; one held, and
+      dropped on `pagehide`. (2) Two layers were candidates for the black, and both are closed.
+      The shared canvas is now shown only by the first frame R3F draws for its layers
+      (`Scene3D`'s `FirstFrameGate`); before, it went visible in the registering commit,
+      showing whatever its buffer last held. The turn advances the page only once
+      `PageFold3D` reports its first drawn frame. A click turn's first pointer sits a hair off
+      the anchor, where the cone is not degenerate. Which of the two the iPad was showing is
+      still not established. Driven in Chromium and WebKit: 8 of 8 grabs used the capture
+      taken ahead (NOTES "M57")._
+- [x] **Text stays sharp mid-slide.** *Cause:* `MAX_CAPTURE_SCALE = 1.5`
       (`pageSnapshot.ts:76`). On a 2× screen the slide shows a bitmap scaled up from 1.5×. →
       Capture at `devicePixelRatio`, capped at 2. Then re-run M54's
       `__marginaliaSnapshotProbe()`.
+      _Built 2026-12-14: `MAX_CAPTURE_SCALE = 2`. The consumers read the scale back from the
+      bitmap (`cardCompositeRect`), so nothing else changed. The probe is iOS-only: the
+      runbook's M57 run, step 3._
 - [ ] **Frame rate: measure before changing anything** (OPUS.md, "measure the layer you're
       blaming"). On the iPad, record one curl and one slide in Web Inspector's Timelines. In
       NOTES.md, record where frames over 16.7 ms spend their time: script, React renders,
       layout or texture upload. Then fix the largest. *Hypotheses only:* allocation in
       `pageFold.ts`'s per-frame mesh update, and React state set on every pointer move.
+      _Not started: it needs the iPad and Web Inspector (runbook M57, step 5). One lead from
+      the desktop, unmeasured on the device: the first fold of a session compiles its shader
+      program, ~200 ms in software-rendered Chromium._
 - [ ] **A flick turns the page.** Today a turn commits only past a position
       (`HINGE_COMMIT_AT = 0.271` for the curl, 0.35 for the slide). → Compute release
       velocity from the last ~80 ms of pointer samples. A release commits when it passes the
@@ -4154,6 +4173,15 @@ resolution.
       the final values here. A fast flick also shortens the settle, so it never lands in slow
       motion. Write one pure function in `readerGeometry.ts` with unit tests. The curl, the
       slide and M59's scrubbed close all use it.
+      _Built 2026-12-14 with the starting numbers (0.6 px/ms, 4%, an 80 ms window), not yet
+      tuned on the device. `decideTurnRelease` and the velocity helpers are in
+      `readerGeometry.ts` (`turnRelease.test.ts`). The settle scales by
+      `0.6 / velocity`, floored at 0.4. Velocity uses each event's own `timeStamp`, not when
+      its handler ran: a release handled late after a long frame read as a hand that had
+      stopped. Touches in the section iframe are converted to the parent's clock
+      (`eventTime`). Dev builds log every release (`turn release: … v= progress= → commit`)
+      for the tuning. Desktop: a fast 76 px flick commits and a slow one falls back in WebKit
+      curl and slide and Chromium slide (NOTES "M57")._
 
 _Acceptance (iPad, screen-recorded at 60 fps and stepped through):_
 - _20 turns in each mode show no black or soft frame when the turn starts._
