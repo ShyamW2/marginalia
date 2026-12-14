@@ -44,6 +44,7 @@ import { useJobs } from "../jobs/JobsContext.js";
 import { startJobRequest } from "../jobs/jobsApi.js";
 import { onSettingsSaved } from "../settings/settingsBus.js";
 import { onProviderRolesSaved } from "../settings/providerBus.js";
+import { noteKeydown } from "../settings/useKeyCapsShown.js";
 import { ProviderPicker } from "../settings/ProviderPicker.js";
 import { useOpenSettings } from "../settings/useOpenSettings.js";
 import { useShortcuts } from "../shortcuts/useShortcuts.js";
@@ -111,10 +112,12 @@ import { PageSlide } from "./PageSlide.js";
 import { DwellRing } from "./DwellRing.js";
 import { AskPill } from "./AskPill.js";
 import { LinkQuoteBanner } from "./LinkQuoteBanner.js";
+import { createPortal } from "react-dom";
 import { MarginRail } from "./MarginRail.js";
 import { ThreadPanel } from "../threads/ThreadPanel.js";
 import { resolveOpenHighlightId } from "../threads/resolvePrimaryAnchor.js";
-import { addThreadAnchor } from "../threads/threadAnchorsApi.js";
+import { addThreadAnchor, mergeThreadInto } from "../threads/threadAnchorsApi.js";
+import { decideLinkQuoteClick } from "./linkQuoteClick.js";
 import { isReaderOrigin } from "../highlights/highlightOrigin.js";
 import { AnnotationsOverview } from "./AnnotationsOverview.js";
 import { DefinitionCard, type DefinitionCardState } from "./DefinitionCard.js";
@@ -503,8 +506,8 @@ export function ReaderView({
   const authorMarquee = useMarqueeOverflow(authorOuterRef, authorInnerRef, [resourceAuthor]);
   const containerRef = useRef<HTMLDivElement>(null);
   // M19.6 "the skipped last page of a chapter": the element epub.js measures
-  // as `container` (containerRef itself) must be an *integer* pixel width —
-  // see pinContainerWidth's own comment, in the book-loading effect below,
+  // as `container` (containerRef itself) must be an *integer* pixel width
+  // (and, since M56, height) — see EpubRenderer's pinContainerSize comment, in the book-loading effect below,
   // for why. Its own CSS is percentage-based (`width: 100%` of this wrapper's
   // padded content box), which is exactly the kind of layout that can land
   // on a fractional pixel; marginWrapperRef is what the pin measures *from*,
@@ -808,19 +811,17 @@ export function ReaderView({
   pendingSelectionRef.current = pendingSelection;
 
   // M35 §G4 "select/add highlight" mode — entered from either AskPill's
-  // "Link a quote" (a brand-new thread, `allowExistingHighlightClick: true`)
-  // or ThreadPanel's "Add additional quotes" on an already-open thread
-  // (`false` — the ground rule, decisions.md 2026-09-01 evening, is that a
-  // highlight may join a thread but a thread may never join a thread, and
-  // restricting this entry to fresh text only is what keeps the two entries
-  // from reading as the same tool). Mirrored into a ref for the same reason
-  // `pendingSelectionRef` is — `handleMarkClicked` below is registered once
-  // per rendition mount and must see the live value, not the one it closed
-  // over.
+  // "Link a quote" (a brand-new thread) or ThreadPanel's "Add additional
+  // quotes" on an already-open annotation. M56: both entries now accept a
+  // click on an existing highlight, and a click on another annotation's quote
+  // offers to merge (`linkQuoteClick.ts`; decisions.md 2026-12-14 overturns
+  // 2026-09-01's "a thread may never join a thread"). Mirrored into a ref for
+  // the same reason `pendingSelectionRef` is — `handleMarkClicked` below is
+  // registered once per rendition mount and must see the live value, not the
+  // one it closed over.
   const [linkQuoteMode, setLinkQuoteMode] = useState<{
     threadId: string;
     primaryHighlightId: string;
-    allowExistingHighlightClick: boolean;
   } | null>(null);
   const linkQuoteModeRef = useRef(linkQuoteMode);
   linkQuoteModeRef.current = linkQuoteMode;
@@ -832,11 +833,19 @@ export function ReaderView({
   // `pendingExact` below), so confirming/cancelling that case reads straight
   // off `pendingSelection` instead of a second, redundant flag that could
   // drift from it.
-  const [linkQuoteConfirm, setLinkQuoteConfirm] = useState<{
-    kind: "highlight";
-    highlightId: string;
-    exact: string;
-  } | null>(null);
+  const [linkQuoteConfirm, setLinkQuoteConfirm] = useState<
+    | { kind: "highlight"; highlightId: string; exact: string }
+    // M56: merge this annotation into the clicked quote's, which already has
+    // a note or a conversation — so the reader is asked first.
+    | {
+        kind: "merge";
+        primaryHighlightId: string;
+        threadId: string | null;
+        exact: string;
+        has: "note" | "conversation" | "note and conversation";
+      }
+    | null
+  >(null);
   const [linkQuoteError, setLinkQuoteError] = useState<string | null>(null);
   // Bumped on every successful link so ThreadPanel's anchors effect (keyed on
   // `threadId`, which never changes for an already-existing thread) knows to
@@ -2411,6 +2420,7 @@ export function ReaderView({
   // the section's own "keydown" — the one bit of unavoidable duplication
   // between the two paths.
   function handleIframeKeydown(event: KeyboardEvent) {
+    noteKeydown(event); // M56: a hardware key pressed in the page brings keycaps in
     const target = event.target as HTMLElement | null;
     const isTyping =
       target?.tagName === "TEXTAREA" ||
@@ -2696,23 +2706,30 @@ export function ReaderView({
           // forever.
           const mode = linkQuoteModeRef.current;
           if (mode) {
-            if (!mode.allowExistingHighlightClick) {
-              setLinkQuoteError("Existing highlights can't be added from here — select new text instead.");
-              return;
-            }
-            const clicked = highlightsRef.current.find((h) => h.id === highlightId);
-            if (!clicked || clicked.id === mode.primaryHighlightId) return;
-            const clickedThreadId = clicked.thread?.id ?? null;
-            if (clickedThreadId !== null || clicked.primaryHighlightId !== null) {
-              setLinkQuoteError(
-                clickedThreadId === mode.threadId
-                  ? "This quote is already part of this annotation."
-                  : "This quote already belongs to a different annotation.",
-              );
+            const decision = decideLinkQuoteClick(highlightsRef.current, mode, highlightId);
+            if (decision.type === "ignore") return;
+            if (decision.type === "error") {
+              setLinkQuoteError(decision.message);
               return;
             }
             setLinkQuoteError(null);
-            setLinkQuoteConfirm({ kind: "highlight", highlightId: clicked.id, exact: clicked.exact });
+            if (decision.type === "add") {
+              setLinkQuoteConfirm({ kind: "highlight", highlightId: decision.highlightId, exact: decision.exact });
+              return;
+            }
+            // M56: another annotation's quote. Ask first only when it already
+            // says something; otherwise the operator's rule is "simply add".
+            if (decision.confirm) {
+              setLinkQuoteConfirm({
+                kind: "merge",
+                primaryHighlightId: decision.primaryHighlightId,
+                threadId: decision.threadId,
+                exact: decision.exact,
+                has: decision.confirm,
+              });
+              return;
+            }
+            void mergeLinkQuoteModeInto(decision.primaryHighlightId, decision.threadId);
             return;
           }
 
@@ -3408,7 +3425,7 @@ export function ReaderView({
     if (!summary) return;
     handleThreadChange(created.id, summary);
     setExpandedThread({ highlightId: created.id, top });
-    setLinkQuoteMode({ threadId: summary.id, primaryHighlightId: created.id, allowExistingHighlightClick: true });
+    setLinkQuoteMode({ threadId: summary.id, primaryHighlightId: created.id });
   }
 
   /** M35 §G4, entry point B: "Add additional quotes" on an already-open
@@ -3431,11 +3448,38 @@ export function ReaderView({
       thread = summary;
       handleThreadChange(expandedHighlight.id, thread);
     }
-    setLinkQuoteMode({
-      threadId: thread.id,
-      primaryHighlightId: expandedHighlight.id,
-      allowExistingHighlightClick: false,
-    });
+    setLinkQuoteMode({ threadId: thread.id, primaryHighlightId: expandedHighlight.id });
+  }
+
+  /** M56: merges the annotation the mode is building into the one whose
+   * primary is `intoPrimaryId` (creating that one's bare thread first if it
+   * only had a note). That annotation survives with its note and conversation
+   * and gains every quote gathered so far; the mode and the open panel follow
+   * it, so further quotes go to the merged annotation. The highlight list is
+   * refetched, because the merge moves notes and anchors on the server. */
+  async function mergeLinkQuoteModeInto(intoPrimaryId: string, intoThreadId: string | null) {
+    const mode = linkQuoteModeRef.current;
+    if (!mode) return;
+    let threadId = intoThreadId;
+    if (!threadId) {
+      const summary = await postHighlightThread(intoPrimaryId);
+      if (!summary) {
+        setLinkQuoteError("Couldn't join those annotations — try again.");
+        return;
+      }
+      threadId = summary.id;
+    }
+    const merged = await mergeThreadInto(threadId, mode.threadId);
+    if (!merged) {
+      setLinkQuoteError("Couldn't join those annotations — try again.");
+      return;
+    }
+    setHighlights(await fetchHighlights(resourceId));
+    setLinkQuoteMode({ threadId: merged.threadId, primaryHighlightId: merged.primaryHighlightId });
+    setExpandedThread((prev) =>
+      prev ? { highlightId: merged.primaryHighlightId, top: prev.top } : { highlightId: merged.primaryHighlightId, top: DEFAULT_THREAD_PANEL_TOP },
+    );
+    setAnchorsVersion((v) => v + 1);
   }
 
   function handleExitLinkQuoteMode() {
@@ -3454,6 +3498,12 @@ export function ReaderView({
     const mode = linkQuoteMode;
     if (!mode) return;
     setLinkQuoteError(null);
+
+    if (linkQuoteConfirm?.kind === "merge") {
+      setLinkQuoteConfirm(null);
+      await mergeLinkQuoteModeInto(linkQuoteConfirm.primaryHighlightId, linkQuoteConfirm.threadId);
+      return;
+    }
 
     if (linkQuoteConfirm) {
       const { highlightId } = linkQuoteConfirm;
@@ -4042,6 +4092,36 @@ export function ReaderView({
     </div>
   );
 
+  // M56 (device feedback): the select/add banner sits *outside* the reading
+  // pane. Over the page it hid the page's top line (a mark there couldn't be
+  // tapped) and a turning page cut it in half. While the mode is on, the
+  // strip's controls stand down and the banner takes their slot; in
+  // fullscreen there is no strip, so it floats at the top of the screen,
+  // above the turning page.
+  const linkQuoteBanner = (
+    <AnimatePresence>
+      {linkQuoteMode && (
+        <LinkQuoteBanner
+          key="link-quote-banner"
+          placement={fullscreenMode ? "floating" : "strip"}
+          pendingExact={linkQuoteConfirm ? linkQuoteConfirm.exact : (pendingSelection?.exact ?? null)}
+          pendingMerge={
+            linkQuoteConfirm?.kind === "merge"
+              ? {
+                  has: linkQuoteConfirm.has,
+                  count: 1 + highlights.filter((h) => h.primaryHighlightId === linkQuoteMode.primaryHighlightId).length,
+                }
+              : null
+          }
+          error={linkQuoteError}
+          onConfirm={() => void handleConfirmLinkQuote()}
+          onCancelConfirm={handleCancelLinkQuoteConfirm}
+          onExit={handleExitLinkQuoteMode}
+        />
+      )}
+    </AnimatePresence>
+  );
+
   return (
     <div
       ref={wrapperRef}
@@ -4087,7 +4167,9 @@ export function ReaderView({
               M24.7 §C, redone 2026-08-24: the row-count switch is now
               `stripStacked` (useReaderStripLayout), not a `@container` query
               — see ReaderView.module.css `.stripGrid`'s comment for why. */}
-          <div className={styles.stripGrid}>
+          <div className={`${styles.stripGrid} ${linkQuoteMode ? styles.stripStandDown : ""}`}
+            // React 18's types lack \`inert\`; as a plain attribute it reaches the DOM.
+            {...(linkQuoteMode ? { inert: "" } : {})}>
           <div className={styles.topRowLeft} ref={stripLeftRef}>
             <Button
               variant="ghost"
@@ -4208,8 +4290,12 @@ export function ReaderView({
             </ChromeSlotPortal>
           </div>
           </div>
+          {linkQuoteBanner}
         </div>
       )}
+      {/* Portaled: \`.wrapperFullscreen\` is a z-50 stacking context, and the
+          banner has to clear the turning page (960) — see LinkQuoteBanner. */}
+      {fullscreenMode && createPortal(linkQuoteBanner, document.body)}
 
       <div className={styles.readerRow} ref={readerRowRef}>
         <div
@@ -4441,19 +4527,9 @@ export function ReaderView({
               />
             )}
           </AnimatePresence>
-          <AnimatePresence>
-            {linkQuoteMode && (
-              <LinkQuoteBanner
-                key="link-quote-banner"
-                allowExistingHighlightClick={linkQuoteMode.allowExistingHighlightClick}
-                pendingExact={linkQuoteConfirm ? linkQuoteConfirm.exact : (pendingSelection?.exact ?? null)}
-                error={linkQuoteError}
-                onConfirm={() => void handleConfirmLinkQuote()}
-                onCancelConfirm={handleCancelLinkQuoteConfirm}
-                onExit={handleExitLinkQuoteMode}
-              />
-            )}
-          </AnimatePresence>
+          {/* M56: the link-quote banner is no longer here, over the page — it
+              lives in the strip's slot (or floats, in fullscreen). See
+              \`linkQuoteBanner\` above the return. */}
           {/* M31 C6: no AnimatePresence — same directness as DwellRing, and
               for the same reason: the instrument's whole life is the pinch's
               own, which ends abruptly (a lifted finger), not on a timer an

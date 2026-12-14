@@ -4,11 +4,6 @@
    Motion owns `transform` on the animated element). Column, not row, because
    this pebble can grow a second line (the refusal message) underneath it. */
 .pebbleAnchor {
-  position: absolute;
-  top: 0.75rem;
-  left: 0.75rem;
-  right: 0.75rem;
-  z-index: var(--reader-z-link-quote-banner);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -16,6 +11,35 @@
   pointer-events: none;
 }
 
+/* M56: never over the page. Over it, the pebble hid the page's top line (a
+   mark there couldn't be tapped) and a turning page cut it in half. */
+
+/* In the reader strip's slot: the strip's controls stand down while the mode
+   is on (ReaderView.module.css `.stripStandDown`), so the pebble takes the
+   whole row, centred on it. */
+.inStrip {
+  position: absolute;
+  inset: 0;
+  justify-content: center;
+  z-index: 1;
+}
+
+/* Fullscreen has no strip. Portaled to <body>, fixed at the top: above the
+   turning page (960, Scene3D.module.css) and below a modal (1000). */
+.floating {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  right: 0.75rem;
+  z-index: 970;
+}
+
+/* The refusal line hangs below the pebble without moving it. */
+.inStrip .error,
+.floating .error {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+}
 .pebble {
   pointer-events: auto;
   display: flex;
@@ -36,6 +60,25 @@
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 32rem;
+}
+
+/* M56's merge question is a sentence the reader has to answer, so it wraps
+   rather than losing its end to the ellipsis. */
+.labelWraps {
+  white-space: normal;
+  max-width: 26rem;
+  line-height: 1.35;
+}
+
+/* The quote is what gets cut when the line is long, never the question
+   after it (M56: the merge question would otherwise lose its "Add …?"). */
+.quote {
+  display: inline-block;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
 }
 
 .error {

@@ -4012,7 +4012,7 @@ It goes to a Claude design session first, and nothing in M56–M62 constrains it
 
 ### M56 — Device defects, with known or findable causes
 
-- [ ] **Covers on iOS.** *Cause (confirmed by reading):* `BookCover` loads
+- [x] **Covers on iOS.** *Cause (confirmed by reading):* `BookCover` loads
       `<img src="/api/resources/:id/cover">`. The iOS transport (`ios/src/main/transport.ts`)
       intercepts only `fetch` and XHR. An `<img>` goes to the real network, misses, and
       `onError` shows the lettered tile. `scene3d/useCoverTexture.ts` loads through three's
@@ -4021,7 +4021,16 @@ It goes to a Claude design session first, and nothing in M56–M62 constrains it
       `HTMLImageElement.src` in the iOS host: that would also catch every image epub.js's
       iframe loads. A `fetch` already works on both hosts, so `web/` doesn't bend to the host.
       `useCoverTexture`'s texel cap must still apply.
-- [ ] **An open highlight hides its own text.** The active mark lifts to `hoverFillOpacity`,
+      _Done 2026-12-13: `library/coverImage.ts` (fetch → shared `Blob` cache → per-consumer
+      object URL). Desktop: one request per book, every cover a `blob:` URL. The iPad check is
+      the runbook's M56 run, step 1._
+      _Device run 2026-12-14: covers load. Follow-up asked for and done: a book with no cover
+      shows its **title** near the head of the board rather than a plain board or one letter.
+      That applies to the DOM tile (`BookCover`) and the 3D board
+      (`scene3d/titleCoverTexture.ts`, painted only once the cover is known to be missing,
+      never while it loads). The reader strip's thumbnail is too small for a title, so it keeps
+      the initial._
+- [x] **An open highlight hides its own text.** The active mark lifts to `hoverFillOpacity`,
       which is 0.95 on paper. `highlightKinds.ts` claims the text stays legible *because* the
       mark is multiplied. *Probable cause (unverified):* the marks are an SVG pane in the parent
       document, laid over the section `<iframe>`. If WebKit doesn't blend a parent layer with a
@@ -4033,7 +4042,21 @@ It goes to a Claude design session first, and nothing in M56–M62 constrains it
       to resting opacity, and resting marks are unchanged. The operator wants a strong colour
       *and* text on top, and painting behind the glyphs is the only way to get both.
       *Fallback:* cap the active opacity at 0.5 where the blend doesn't composite.
-- [ ] **Keycap hints only when a keyboard is attached.** No web API reports a hardware
+      _2026-12-13: **not confirmed, so not fixed.** The blend composites over the iframe in
+      Chromium, desktop WebKit and iOS Simulator Safari (paged and scrolled, real tap-to-open),
+      and nothing between the mark and the page isolates it. Forcing `normal` reproduces what
+      was reported. That leaves the Capacitor `WKWebView`: the runbook's M56 run, step 3
+      (NOTES "M56")._
+      _Device run 2026-12-14: **confirmed in the app.** `multiply` computes and the text is
+      still hidden. Fix built as specified: `epub/activeMarkBehind.ts` paints the open mark
+      with `::highlight(mg-active)` inside the section document, and the SVG rect stays at
+      resting. Without the API the lift is capped at 0.5. Desktop WebKit, paper and ink: the
+      mark paints behind the text and clears when the panel closes. The iPad re-check is the
+      runbook's M56 run, step 3._
+      _Second pass 2026-12-14: on the iPad the text showed only once the panel was dragged,
+      because the `WKWebView` didn't repaint the section after the registry changed. Every
+      paint and clear now forces a repaint (`nudgeRepaint`, NOTES "M56 follow-up")._
+- [x] **Keycap hints only when a keyboard is attached.** No web API reports a hardware
       keyboard. *Rule:* `KeyCapAnchor` (`shortcuts/KeyCap.tsx`, the one place keycaps render)
       shows a keycap in two cases:
       - `(any-pointer: coarse)` is false. This is the desktop, and nothing changes there.
@@ -4041,7 +4064,9 @@ It goes to a Claude design session first, and nothing in M56–M62 constrains it
 
       A soft keyboard's keydowns fire only inside fields, so they never count. Put the rule in
       one hook beside `settings/useCoarsePointer.ts`.
-- [ ] **Narrow margins clip a half line at the foot of the page.** The line appears in the
+      _Done 2026-12-13: `settings/useKeyCapsShown.ts`; ReaderView's iframe keydown forwarder
+      reports to it, because a key pressed in the page never reaches `window`._
+- [x] **Narrow margins clip a half line at the foot of the page.** The line appears in the
       turn's snapshot but not while reading. So the line is in the DOM and something clips it
       on screen: **the reader loses text**, which makes this a correctness bug. *Cause not
       established; don't guess it in the fix.* *Candidates:* the stage's clip height and the
@@ -4049,18 +4074,45 @@ It goes to a Claude design session first, and nothing in M56–M62 constrains it
       what `readerGeometry.ts` assumes. *Diagnostic:* reproduce on the desktop at Narrow. Log
       the `.epubContainer` rect, the iframe's height and the body's column height, then find
       the one that disagrees. M62 depends on this fix.
-- [ ] **A linked quote ("link another passage") sometimes doesn't show in the panel.**
+      _Done 2026-12-13: the box and the column disagreed. `handleContainerResize` ignored
+      height-only changes, so the column overhung a box that had shrunk. Reproduced as
+      described, and fullscreen leaves a 120 px dead band. Separately, epub.js's rounded
+      `clientHeight` made every column 0.19 px too tall. The height is now pinned like the
+      width, and a height change takes epub.js's own resize path. Static Narrow never
+      reproduced; what shrinks the box on the iPad is not established (NOTES "M56")._
+- [x] **A linked quote ("link another passage") sometimes doesn't show in the panel.**
       *Cause unknown.* Reproduce on the desktop first. Is the `thread_anchors` row written but
       not shown (a refetch or render problem), or never written? Record which in NOTES.md
       before fixing it.
+      _2026-12-13: **not reproduced on the desktop.** Both entries, same page, next page and
+      next chapter, Chromium and WebKit: the row is written and shown every time. The panel
+      only ever shows the primary quote, with a new link appearing in the count. The device
+      check that tells "not shown" from "never written" is the runbook's M56 run, step 5
+      (NOTES "M56")._
+      _Device run 2026-12-14: building a new linked set works (written **and** shown, counted,
+      numbered in book order). What failed was linking to an **existing** annotation, both
+      ways. The panel hid "Add additional quotes" on a bare highlight, and a tap on another
+      annotation's quote was refused by the 2026-09-01 no-merge rule. → Annotations now
+      **merge** (decisions.md 2026-12-14). Tapping another annotation's quote merges the one
+      being built into it. The reader is asked first when that annotation has a note or a
+      conversation; otherwise it just merges. The button shows on every open annotation.
+      Core `mergeThreads` + `POST /threads/:id/merge`; `reader/linkQuoteClick.ts` holds the
+      tap rule. Driven in desktop WebKit: a bare add, a silent merge, and an asked merge
+      through a linked anchor all end with every quote under the surviving annotation, its
+      note kept. The iPad re-check is the runbook's M56 run, step 5._
+      _Second pass 2026-12-14: the select/add banner left the page. It takes the reader
+      strip's slot while the strip's controls stand down, and floats above the turning page
+      in fullscreen. It no longer hides the page's top line or gets cut by a turn._
 
 _Acceptance (iPad):_
-- _Covers show on the Desk, the shelf and the list._
+- _Covers show on the Desk, the shelf and the list. A book with no cover shows its title._
 - _An open highlight's text reads as clearly as plain text._
 - _No keycap shows until a hardware keyboard is used, and one keypress brings them in._
 - _The margin sweep passes. Page through a whole chapter at every margin and at the smallest
   and largest font size, in single and spread mode. Every page ends on a whole line, and the
   next page starts on the line after it._
+- _A quote links to an existing annotation from either entry. A tap on another annotation's
+  quote merges into it, asking first only when it has a note or a conversation._
 
 ### M57 — The page turn: instant start, sharp text, flicks
 

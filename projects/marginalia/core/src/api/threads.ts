@@ -2,6 +2,7 @@ import { createRouter, json, readJson, eventStream } from "./http.js";
 import type { Db } from "../platform/db.js";
 import {
   AddThreadAnchorBodySchema,
+  MergeThreadBodySchema,
   CreateThreadBodySchema,
   CreateThreadMessageBodySchema,
 } from "@marginalia/shared";
@@ -18,8 +19,10 @@ import {
   getAnchoredThreadId,
   getOrCreateThread,
   getThreadById,
+  getThreadSummary,
   getThreadWithMessages,
   listMessagesForThread,
+  mergeThreads,
 } from "../annotations/threads.js";
 import { getProvider, LLMError, type ContextBlock, type LLMErrorCode, type LLMProvider } from "../llm/provider.js";
 import { buildContext, buildDigestContext, buildOffContext, WINDOWED_CONTEXT_NOTE } from "../llm/context.js";
@@ -493,4 +496,37 @@ threadsRouter.post("/:id/anchors", async (request, { db, params }) => {
 
   addThreadAnchor(db, thread.id, highlight.id);
   return json({ highlightId: highlight.id, threadId: thread.id }, 201);
+});
+
+/**
+ * M56: merges the annotation `fromThreadId` into this one (`mergeThreads`):
+ * the reader linked a quote that already belongs to another annotation, and
+ * chose to join the two. This thread survives with its primary, note and
+ * conversation; the body's thread is absorbed. The client asks before calling
+ * when this thread already has a note or a conversation, so nothing here
+ * confirms.
+ */
+threadsRouter.post("/:id/merge", async (request, { db, params }) => {
+  const into = getThreadById(db, params.id);
+  if (!into) {
+    return json({ error: "not_found" }, 404);
+  }
+  const parsed = MergeThreadBodySchema.safeParse(await readJson(request));
+  if (!parsed.success) {
+    return json({ error: "invalid_body" }, 400);
+  }
+  const from = getThreadById(db, parsed.data.fromThreadId);
+  if (!from) {
+    return json({ error: "from_not_found" }, 404);
+  }
+  if (from.id === into.id) {
+    return json({ error: "same_thread" }, 400);
+  }
+  const intoPrimary = getHighlightById(db, into.highlightId);
+  const fromPrimary = getHighlightById(db, from.highlightId);
+  if (intoPrimary && fromPrimary && intoPrimary.resourceId !== fromPrimary.resourceId) {
+    return json({ error: "cross_resource" }, 400);
+  }
+  mergeThreads(db, from.id, into.id);
+  return json({ threadId: into.id, primaryHighlightId: into.highlightId, summary: getThreadSummary(db, into.id) });
 });

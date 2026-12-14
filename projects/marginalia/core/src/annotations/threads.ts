@@ -315,3 +315,58 @@ export function getThreadWithMessages(
   if (!thread) return undefined;
   return { ...thread, messages: listMessagesForThread(db, id) };
 }
+
+/**
+ * M56 (device feedback, 2026-12-14; decisions.md): merges one annotation into
+ * another. Overturns the 2026-09-01 rule "a thread can never join a thread",
+ * at the operator's request.
+ *
+ * `fromThreadId` is absorbed; `intoThreadId` survives with its primary, note
+ * and conversation. Nothing the reader wrote is dropped:
+ * - every anchor of `from` (its primary included) becomes an anchor of
+ *   `into`, after `into`'s own, in `from`'s order;
+ * - `from`'s messages move to `into` (the panel lists them by time);
+ * - `from`'s primary note is appended to `into`'s primary note, then cleared,
+ *   because a non-primary anchor's note is shown nowhere.
+ * `from`'s thread row and its publish record go, as `deleteHighlight` does
+ * when a thread's last anchor goes. Per-highlight state (kind, importance,
+ * tags) stays on each highlight.
+ *
+ * Throws on unknown or identical ids, and on two different resources; the
+ * route turns those into 4xx before calling.
+ */
+export function mergeThreads(db: Db, fromThreadId: string, intoThreadId: string): void {
+  if (fromThreadId === intoThreadId) throw new Error("merge_same_thread");
+  db.transaction(() => {
+    const from = getThreadById(db, fromThreadId);
+    const into = getThreadById(db, intoThreadId);
+    if (!from || !into) throw new Error("merge_thread_not_found");
+
+    const fromIds = listThreadAnchors(db, from.id).map((a) => a.highlightId);
+    if (!fromIds.includes(from.highlightId)) fromIds.unshift(from.highlightId);
+    const intoIds = new Set(listThreadAnchors(db, into.id).map((a) => a.highlightId));
+    intoIds.add(into.highlightId);
+
+    db.prepare(`DELETE FROM thread_anchors WHERE thread_id = ?`).run(from.id);
+    for (const highlightId of fromIds) {
+      if (!intoIds.has(highlightId)) addThreadAnchor(db, into.id, highlightId);
+    }
+
+    db.prepare(`UPDATE messages SET thread_id = ? WHERE thread_id = ?`).run(into.id, from.id);
+
+    const fromNote = (
+      db.prepare(`SELECT note FROM highlights WHERE id = ?`).get(from.highlightId) as { note: string } | undefined
+    )?.note.trim();
+    if (fromNote) {
+      const intoNote = (
+        db.prepare(`SELECT note FROM highlights WHERE id = ?`).get(into.highlightId) as { note: string } | undefined
+      )?.note.trim();
+      const merged = intoNote ? `${intoNote}\n\n${fromNote}` : fromNote;
+      db.prepare(`UPDATE highlights SET note = ? WHERE id = ?`).run(merged, into.highlightId);
+      db.prepare(`UPDATE highlights SET note = '' WHERE id = ?`).run(from.highlightId);
+    }
+
+    db.prepare(`DELETE FROM publishes WHERE thread_id = ?`).run(from.id);
+    db.prepare(`DELETE FROM threads WHERE id = ?`).run(from.id);
+  })();
+}
