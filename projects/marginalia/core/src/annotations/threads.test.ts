@@ -12,6 +12,7 @@ import {
   isHighlightAnchored,
   listMessagesForThread,
   listThreadAnchors,
+  mergeThreads,
 } from "./threads.js";
 
 function seedResource(db: ReturnType<typeof createDb>, id = "res-1") {
@@ -210,6 +211,68 @@ describe("getThreadSummary — M35 §G4", () => {
       hasAnswer: true,
       messageCount: 2,
     });
+    db.close();
+  });
+});
+
+describe("mergeThreads (M56)", () => {
+  function setNote(db: ReturnType<typeof createDb>, id: string, note: string) {
+    db.prepare(`UPDATE highlights SET note = ? WHERE id = ?`).run(note, id);
+  }
+  function noteOf(db: ReturnType<typeof createDb>, id: string) {
+    return (db.prepare(`SELECT note FROM highlights WHERE id = ?`).get(id) as { note: string }).note;
+  }
+
+  it("moves every anchor, message and note of `from` into `into`, and removes `from`", () => {
+    const db = createDb(":memory:");
+    const resourceId = seedResource(db);
+    const [p, a, q, b] = [0, 1, 2, 3].map((i) => seedHighlightFor(db, resourceId, i));
+    const from = createThread(db, p.id);
+    addThreadAnchor(db, from.id, a.id);
+    const into = createThread(db, q.id);
+    addThreadAnchor(db, into.id, b.id);
+    createMessage(db, from.id, "user", "from's question");
+    createMessage(db, into.id, "user", "into's question");
+    setNote(db, p.id, "from note");
+    setNote(db, q.id, "into note");
+    db.prepare(
+      `INSERT INTO publishes (thread_id, note_path, content_hash, published_at) VALUES (?, 'x.md', 'h', 'now')`,
+    ).run(from.id);
+
+    mergeThreads(db, from.id, into.id);
+
+    expect(listThreadAnchors(db, into.id).map((x) => x.highlightId)).toEqual([q.id, b.id, p.id, a.id]);
+    expect(getAnchoredThreadId(db, p.id)).toBe(into.id);
+    expect(listMessagesForThread(db, into.id).map((m) => m.content).sort()).toEqual([
+      "from's question",
+      "into's question",
+    ]);
+    expect(noteOf(db, q.id)).toBe("into note\n\nfrom note");
+    expect(noteOf(db, p.id)).toBe("");
+    expect(getThreadByHighlightId(db, p.id)).toBeUndefined();
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM publishes`).get()).toEqual({ n: 0 });
+    expect(getThreadByHighlightId(db, q.id)?.id).toBe(into.id);
+    db.close();
+  });
+
+  it("leaves the surviving note alone when `from` has none", () => {
+    const db = createDb(":memory:");
+    const resourceId = seedResource(db);
+    const [p, q] = [0, 1].map((i) => seedHighlightFor(db, resourceId, i));
+    const from = createThread(db, p.id);
+    const into = createThread(db, q.id);
+    setNote(db, q.id, "kept");
+    mergeThreads(db, from.id, into.id);
+    expect(noteOf(db, q.id)).toBe("kept");
+    expect(listThreadAnchors(db, into.id)).toHaveLength(2);
+    db.close();
+  });
+
+  it("refuses to merge a thread into itself", () => {
+    const db = createDb(":memory:");
+    const h = seedHighlight(db);
+    const t = createThread(db, h.id);
+    expect(() => mergeThreads(db, t.id, t.id)).toThrow();
     db.close();
   });
 });

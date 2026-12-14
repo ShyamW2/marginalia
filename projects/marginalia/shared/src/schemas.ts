@@ -516,6 +516,13 @@ export const AddThreadAnchorBodySchema = z.object({
 });
 export type AddThreadAnchorBody = z.infer<typeof AddThreadAnchorBodySchema>;
 
+/** Body for POST /api/threads/:id/merge (M56) — absorbs `fromThreadId`'s
+ * anchors, conversation and note into the thread named in the path. */
+export const MergeThreadBodySchema = z.object({
+  fromThreadId: z.string().min(1),
+});
+export type MergeThreadBody = z.infer<typeof MergeThreadBodySchema>;
+
 /** A thread with its full message history, for GET /api/threads/:id. */
 export const ThreadWithMessagesSchema = ThreadSchema.extend({
   messages: z.array(MessageSchema),

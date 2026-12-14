@@ -45,6 +45,12 @@ export class LruCache<K, V> {
     return value;
   }
 
+  /** Removes an entry *without* calling `onEvict`: a caller deleting a key on
+   * purpose owns whatever cleanup its value needs. */
+  delete(key: K): boolean {
+    return this.map.delete(key);
+  }
+
   set(key: K, value: V): void {
     this.map.delete(key);
     this.map.set(key, value);

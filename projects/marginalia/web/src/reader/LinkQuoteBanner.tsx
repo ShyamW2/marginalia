@@ -4,16 +4,18 @@ import { IconButton } from "../controls/IconButton.js";
 import styles from "./LinkQuoteBanner.module.css";
 
 interface LinkQuoteBannerProps {
-  /** True from the selection-popup entry ("Link a quote"), building a
-   * brand-new annotation — an existing, threadless highlight may be clicked
-   * to link it. False from an already-open annotation's "Add additional
-   * quotes" — only fresh selections are accepted there (decisions.md
-   * 2026-09-01 evening: the ground rule is enforced server-side, but this is
-   * what keeps the two entry points from reading as the same tool). */
-  allowExistingHighlightClick: boolean;
+  /** M56: where the banner lives — never over the page. "strip": in the
+   * reader strip's slot, while the strip's own controls stand down. "floating":
+   * fixed at the top of the screen (fullscreen has no strip), above the
+   * turning page. */
+  placement?: "strip" | "floating";
   /** Set once a selection or an eligible highlight click is waiting on the
    * reader to confirm it before it's actually linked. */
   pendingExact: string | null;
+  /** M56: set when the pending click is another annotation's quote that
+   * already has a note or conversation, so confirming merges this annotation
+   * (`count` quotes so far) into that one. */
+  pendingMerge?: { has: string; count: number } | null;
   /** A refusal or failure to show inline — cleared on the next action. */
   error: string | null;
   onConfirm: () => void;
@@ -32,8 +34,9 @@ interface LinkQuoteBannerProps {
  * build and test rather than two.
  */
 export function LinkQuoteBanner({
-  allowExistingHighlightClick,
+  placement = "strip",
   pendingExact,
+  pendingMerge = null,
   error,
   onConfirm,
   onCancelConfirm,
@@ -42,7 +45,7 @@ export function LinkQuoteBanner({
   const reducedMotion = Boolean(useReducedMotion());
 
   return (
-    <div className={styles.pebbleAnchor}>
+    <div className={`${styles.pebbleAnchor} ${placement === "floating" ? styles.floating : styles.inStrip}`}>
       <motion.div
         className={styles.pebble}
         role="status"
@@ -51,9 +54,24 @@ export function LinkQuoteBanner({
         exit={{ opacity: 0, y: reducedMotion ? 0 : -6 }}
         transition={{ duration: reducedMotion ? 0.001 : 0.14, ease: "easeOut" }}
       >
-        {pendingExact ? (
+        {pendingExact && pendingMerge ? (
           <>
-            <span className={styles.label}>Add &ldquo;{pendingExact}&rdquo; to this annotation?</span>
+            <span className={`${styles.label} ${styles.labelWraps}`}>
+              &ldquo;<span className={styles.quote}>{pendingExact}</span>&rdquo; has a {pendingMerge.has}. Add{" "}
+              {pendingMerge.count === 1 ? "this quote" : `these ${pendingMerge.count} quotes`} to it?
+            </span>
+            <Button variant="solid" size="sm" onClick={onConfirm}>
+              Add to it
+            </Button>
+            <Button variant="outline" size="sm" onClick={onCancelConfirm}>
+              Cancel
+            </Button>
+          </>
+        ) : pendingExact ? (
+          <>
+            <span className={styles.label}>
+              Add &ldquo;<span className={styles.quote}>{pendingExact}</span>&rdquo; to this annotation?
+            </span>
             <Button variant="solid" size="sm" onClick={onConfirm}>
               Add
             </Button>
@@ -63,10 +81,7 @@ export function LinkQuoteBanner({
           </>
         ) : (
           <span className={styles.label}>
-            Select/add highlight —{" "}
-            {allowExistingHighlightClick
-              ? "click an existing highlight or select new text to add it here."
-              : "select new text to add it here."}
+            Select/add highlight — tap an existing highlight or select new text to add it here.
           </span>
         )}
         <IconButton icon="×" label="Stop linking quotes" size="sm" onClick={onExit} />

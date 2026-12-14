@@ -1,4 +1,4 @@
-import ePub from "epubjs";
+import ePub, { EpubCFI } from "epubjs";
 import type { Book, Contents, Location, Rendition } from "epubjs";
 // M24.1 B: side-effect only — patches marks-pane's shared Highlight
 // prototype before any mark is drawn. See marksPanePatch.ts.
@@ -6,7 +6,14 @@ import "./marksPanePatch.js";
 import type { HighlightKind, HighlightWithThread } from "@marginalia/shared";
 import { resolveAnchor, type RangeLike } from "../../anchorResolution.js";
 import { getSelectionContext, rangeFromTextOffsets } from "../../selectionContext.js";
-import { audioTintStyle, markStyleForKind, searchMarkStyle } from "../../highlightKinds.js";
+import { audioTintStyle, hoverFillOpacity, markStyleForKind, searchMarkStyle } from "../../highlightKinds.js";
+import {
+  ACTIVE_FALLBACK_OPACITY_CAP,
+  clearActiveBehind,
+  nudgeRepaint,
+  paintActiveBehind,
+  supportsHighlightApi,
+} from "./activeMarkBehind.js";
 import {
   chapterPageFromGeometry,
   decideTurn,
@@ -246,6 +253,9 @@ export class EpubRenderer implements ResourceRenderer {
    * open, painted at `hoverFillOpacity` strength rather than its resting
    * kind wash. Null when no panel is open. */
   private activeHighlightId: string | null = null;
+  /** M56: the open highlight's colour goes behind the glyphs
+   * (activeMarkBehind.ts) wherever the Custom Highlight API exists. */
+  private readonly paintsActiveBehind = supportsHighlightApi(typeof window === "undefined" ? null : window);
 
   /** The CFI the audio tint mark currently sits at, if any — tracked
    * separately from cfiOwners (real highlights) since exactly one tint is
@@ -272,6 +282,9 @@ export class EpubRenderer implements ResourceRenderer {
   private cfiOwners = new Map<string, string[]>();
 
   private lastGapWidth = 0;
+  /** M56: the pinned height the current layout was computed for — see
+   * `handleContainerResize`. */
+  private lastLayoutHeight = 0;
   private redisplayTimer: number | undefined;
   /** Where `applyGapForWidth`'s pending re-display returns to: see there. */
   private redisplayAnchorCfi: string | null = null;
@@ -296,8 +309,8 @@ export class EpubRenderer implements ResourceRenderer {
 
   async mount(container: HTMLElement, resource: { id: string }, opts: RendererOptions): Promise<void> {
     this.container = container;
-    // `container`'s own box is what gets pinned to an integer pixel width
-    // (see `pinContainerWidth`'s comment) and so can no longer be measured
+    // `container`'s own box is what gets pinned to an integer pixel size
+    // (see `pinContainerSize`'s comment) and so can no longer be measured
     // from once pinned — the *available* space has to come from its parent
     // instead. `ReaderView`'s JSX nests `containerRef`'s element directly
     // inside the margin-wrapper div for exactly this reason, so this is
@@ -310,7 +323,7 @@ export class EpubRenderer implements ResourceRenderer {
     this.flow = opts.flow;
     this.capabilities = opts.flow === "scrolled" ? SCROLLED_CAPABILITIES : PAGINATED_CAPABILITIES;
 
-    const initialWidth = this.pinContainerWidth();
+    const { width: initialWidth, height: initialHeight } = this.pinContainerSize();
 
     // Our file route has no .epub extension for epub.js to sniff from the
     // URL, so it would otherwise be treated as an unpacked directory of
@@ -357,6 +370,7 @@ export class EpubRenderer implements ResourceRenderer {
     rendition.themes.fontSize(`${Math.round(opts.fontScale * 100)}%`);
 
     this.lastGapWidth = initialWidth;
+    this.lastLayoutHeight = initialHeight;
     const resizeObserver = new ResizeObserver(() => this.handleContainerResize());
     this.resizeObserver = resizeObserver;
     if (this.marginWrapper) resizeObserver.observe(this.marginWrapper);
@@ -487,6 +501,7 @@ export class EpubRenderer implements ResourceRenderer {
     this.resolvedIds.add(highlightId);
     this.markKind.set(highlightId, kind);
     this.attachOwnedMark(highlightId, loc.cfi, kind);
+    if (highlightId === this.activeHighlightId) this.syncActiveBehind();
   }
 
   removeMark(highlightId: string): void {
@@ -558,6 +573,73 @@ export class EpubRenderer implements ResourceRenderer {
     this.retintAll();
   }
 
+  /** The style for a real highlight's SVG mark. The open one lifts — except
+   * where its colour is painted behind the glyphs instead (activeMarkBehind.ts),
+   * in which case the SVG stays at its resting wash. Without the Custom
+   * Highlight API the lift is capped, so an un-composited blend can't bury
+   * the text. */
+  private highlightMarkStyle(highlightId: string, kind: HighlightKind): Record<string, string> {
+    const vars = this.themeVars!;
+    const active = highlightId === this.activeHighlightId;
+    if (!active || this.paintsActiveBehind) return markStyleForKind(kind, vars, this.focusModeHidden, false);
+    const style = markStyleForKind(kind, vars, this.focusModeHidden, true);
+    const lifted = Number(style["fill-opacity"]);
+    if (lifted > ACTIVE_FALLBACK_OPACITY_CAP) style["fill-opacity"] = String(ACTIVE_FALLBACK_OPACITY_CAP);
+    return style;
+  }
+
+  /** Re-paints the open highlight behind the glyphs, in whichever rendered
+   * section holds it, and clears it everywhere else. Called after every
+   * repaint and every section render, so it follows the same events the SVG
+   * marks do. */
+  private syncActiveBehind(): void {
+    if (!this.paintsActiveBehind) return;
+    const contentsList = this.renderedContents();
+    // The device doesn't repaint the section on its own after the registry
+    // changes (activeMarkBehind.ts `nudgeRepaint`): every document whose
+    // paint changed here is nudged, whether it gained the mark or lost it.
+    const touched = new Set<Document>();
+    for (const c of contentsList) {
+      if (clearActiveBehind(c.document)) touched.add(c.document);
+    }
+    try {
+      this.paintActiveBehindNow(contentsList, touched);
+    } finally {
+      for (const doc of touched) nudgeRepaint(doc);
+    }
+  }
+
+  private paintActiveBehindNow(contentsList: Contents[], touched: Set<Document>): void {
+    const id = this.activeHighlightId;
+    if (!id || this.focusModeHidden || !this.themeVars) return;
+    const cfi = this.attachedCfi.get(id);
+    const kind = this.markKind.get(id);
+    if (!cfi || !kind) return;
+    let spinePos: number;
+    try {
+      spinePos = new EpubCFI(cfi).spinePos;
+    } catch {
+      return;
+    }
+    const contents = contentsList.find((c) => c.sectionIndex === spinePos);
+    if (!contents) return;
+    let range: Range | null = null;
+    try {
+      range = contents.range(cfi) ?? null;
+    } catch {
+      range = null;
+    }
+    if (!range || range.collapsed) return;
+    if (paintActiveBehind(range, this.themeVars.kindColors[kind], hoverFillOpacity(this.themeVars.colorScheme))) {
+      touched.add(contents.document);
+    }
+  }
+
+  private renderedContents(): Contents[] {
+    const result = this.rendition?.getContents() as unknown;
+    return Array.isArray(result) ? (result as Contents[]) : result ? [result as Contents] : [];
+  }
+
   private retintAll(): void {
     if (!this.rendition || !this.themeVars) return;
     // Re-tint every already-attached mark: fill-opacity/blend-mode differ
@@ -576,7 +658,7 @@ export class EpubRenderer implements ResourceRenderer {
         { highlightId },
         undefined,
         HIGHLIGHT_MARK_CLASS,
-        markStyleForKind(kind, this.themeVars, this.focusModeHidden, highlightId === this.activeHighlightId),
+        this.highlightMarkStyle(highlightId, kind),
       );
     }
     if (this.tintCfi) {
@@ -589,13 +671,14 @@ export class EpubRenderer implements ResourceRenderer {
         audioTintStyle(this.themeVars, this.focusModeHidden),
       );
     }
+    this.syncActiveBehind();
   }
 
   setFontScale(scale: number): void {
     this.fontScale = scale;
     if (!this.rendition) return;
     this.rendition.themes.fontSize(`${Math.round(scale * 100)}%`);
-    this.applyGapForWidth(this.pinContainerWidth());
+    this.applyGapForWidth(this.pinContainerSize().width);
   }
 
   /** M53.5: single ↔ spread, in the open book. epub.js's own
@@ -612,8 +695,9 @@ export class EpubRenderer implements ResourceRenderer {
     const rendition = this.rendition;
     if (!rendition) return;
     rendition.spread(epubSpreadSetting(mode), SPREAD_MIN_WIDTH);
-    const width = this.pinContainerWidth();
+    const { width, height } = this.pinContainerSize();
     this.lastGapWidth = width;
+    this.lastLayoutHeight = height;
     this.applyGapForWidth(width);
   }
 
@@ -695,9 +779,7 @@ export class EpubRenderer implements ResourceRenderer {
    * `.d.ts` says `getContents()` returns one `Contents`; the implementation
    * returns an array (one per rendered view). */
   renderedFrames(): { document: Document; frameElement: HTMLElement | null }[] {
-    const result = this.rendition?.getContents() as unknown;
-    const contentsList: Contents[] = Array.isArray(result) ? (result as Contents[]) : result ? [result as Contents] : [];
-    return contentsList.map((c) => ({
+    return this.renderedContents().map((c) => ({
       document: c.document,
       frameElement: (c.document.defaultView?.frameElement as HTMLElement | null | undefined) ?? null,
     }));
@@ -789,16 +871,41 @@ export class EpubRenderer implements ResourceRenderer {
    * PAGE_CURL.md / the original comment history for the sub-pixel-rounding
    * root cause. Measured from `marginWrapper`, never from `container`'s own
    * box — once pinned, `container`'s box no longer reflects the *available*
-   * space. */
-  private pinContainerWidth(): number {
+   * space.
+   *
+   * M56: the **height** is pinned for the same reason, on the other axis.
+   * epub.js sizes its column from `clientHeight`, which *rounds*: a 602.8px
+   * box got a 603px column, so the foot of every page overhung the visible
+   * box by a fraction of a pixel. Floored here, the column is exactly the box
+   * that shows it. */
+  private pinContainerSize(): { width: number; height: number } {
     const wrapper = this.marginWrapper;
     const container = this.container;
-    if (!wrapper || !container) return 0;
+    if (!wrapper || !container) return { width: 0, height: 0 };
     const computed = getComputedStyle(wrapper);
-    const horizontalPadding = Number.parseFloat(computed.paddingLeft) + Number.parseFloat(computed.paddingRight);
-    const integerWidth = Math.floor(wrapper.clientWidth - horizontalPadding);
-    container.style.width = `${integerWidth}px`;
-    return integerWidth;
+    // The computed `width`/`height`, not `clientWidth`/`clientHeight`: those
+    // round to the nearest pixel, and a box rounded *up* is the overhang this
+    // pin exists to remove. Not `getBoundingClientRect` either, which counts
+    // any transform the stage carries mid-animation. `.marginWrapper` is
+    // `box-sizing: border-box`, so its padding and border come off here.
+    const px = (value: string) => Number.parseFloat(value) || 0;
+    const width = Math.max(
+      0,
+      Math.floor(
+        px(computed.width) - px(computed.paddingLeft) - px(computed.paddingRight) -
+          px(computed.borderLeftWidth) - px(computed.borderRightWidth),
+      ),
+    );
+    const height = Math.max(
+      0,
+      Math.floor(
+        px(computed.height) - px(computed.paddingTop) - px(computed.paddingBottom) -
+          px(computed.borderTopWidth) - px(computed.borderBottomWidth),
+      ),
+    );
+    container.style.width = `${width}px`;
+    container.style.height = `${height}px`;
+    return { width, height };
   }
 
   private applyGapForWidth(width: number): void {
@@ -827,11 +934,67 @@ export class EpubRenderer implements ResourceRenderer {
     }, 120);
   }
 
+  /**
+   * M56 "narrow margins clip a half line at the foot of the page": this used
+   * to return unless the **width** had changed, so a box that only changed
+   * height — fullscreen, a strip that changes height, anything that resizes
+   * the reader without resizing the window, where epub.js's own listener
+   * lives — kept the column it was laid out for. Shorter, the column overhung
+   * the box and the last line was cut in half on screen while still whole in
+   * the DOM (and so whole in the turn's snapshot). Measured on the desktop: a
+   * 15px height-only shrink left a 603px column in a 588px box; fullscreen
+   * left a 120px dead band under a 602px column in a 722px box.
+   *
+   * A height change takes epub.js's own resize path (`resizeStage`), not
+   * `applyGapForWidth`'s: `updateLayout()` re-flows the body at the new
+   * height, but a view's iframe keeps the height it was *created* with
+   * (`IframeView.lock`), so only rebuilding the views moves the iframe.
+   */
   private handleContainerResize(): void {
-    const width = this.pinContainerWidth();
-    if (Math.abs(width - this.lastGapWidth) < 1) return;
+    const { width, height } = this.pinContainerSize();
+    const widthChanged = Math.abs(width - this.lastGapWidth) >= 1;
+    const heightChanged = Math.abs(height - this.lastLayoutHeight) >= 1;
+    if (!widthChanged && !heightChanged) return;
     this.lastGapWidth = width;
-    this.applyGapForWidth(width);
+    this.lastLayoutHeight = height;
+    if (heightChanged) this.resizeStage(width);
+    else this.applyGapForWidth(width);
+  }
+
+  /** epub.js's own window-resize path (`DefaultViewManager.resize`), for a
+   * stage whose height changed: it re-measures the stage, clears the views,
+   * lays out again (with our gap, set first) and re-displays at the CFI it's
+   * given — ours, read before anything moves, for the reason
+   * `applyGapForWidth` holds one. It returns without doing anything if the
+   * stage's size is the one it already laid out for. */
+  private resizeStage(width: number): void {
+    const rendition = this.rendition;
+    const manager = managerOf(rendition) as
+      | (PaginatedManager & {
+          settings: { gap?: number };
+          stage?: unknown;
+          resize?: (w?: number, h?: number, cfi?: string) => void;
+        })
+      | undefined;
+    // No stage yet: the observer's first delivery can land before epub.js has
+    // rendered anything. `resize()` has no guard for that (it throws on
+    // `this.stage.size`); `updateLayout()` does, and the first render measures
+    // the stage itself, so the gap is all there is to set.
+    if (!rendition || !manager?.resize || !manager.stage) {
+      this.applyGapForWidth(width);
+      return;
+    }
+    const anchor = this.redisplayAnchorCfi ?? this.currentCfi;
+    window.clearTimeout(this.redisplayTimer);
+    this.redisplayAnchorCfi = null;
+    manager.settings.gap = computeReaderGap(width, this.spreadMode, this.fontScale);
+    // The re-display happens inside epub.js (`Rendition.onResized`), so the
+    // overlays are re-measured on the `relocated` it ends with, as
+    // `applyGapForWidth` does on its own display's promise.
+    (rendition as unknown as { once(event: string, fn: () => void): void }).once("relocated", () =>
+      refreshHighlightOverlays(rendition),
+    );
+    manager.resize(undefined, undefined, anchor ?? undefined);
   }
 
   private attachOwnedMark(highlightId: string, cfi: string, kind: HighlightKind): void {
@@ -856,7 +1019,7 @@ export class EpubRenderer implements ResourceRenderer {
       { highlightId },
       undefined,
       HIGHLIGHT_MARK_CLASS,
-      markStyleForKind(kind, this.themeVars, this.focusModeHidden, highlightId === this.activeHighlightId),
+      this.highlightMarkStyle(highlightId, kind),
     );
   }
 
@@ -889,7 +1052,7 @@ export class EpubRenderer implements ResourceRenderer {
       { highlightId: newOwner.id },
       undefined,
       HIGHLIGHT_MARK_CLASS,
-      markStyleForKind(newOwner.kind, this.themeVars, this.focusModeHidden, newOwner.id === this.activeHighlightId),
+      this.highlightMarkStyle(newOwner.id, newOwner.kind),
     );
   }
 
@@ -1048,6 +1211,7 @@ export class EpubRenderer implements ResourceRenderer {
     // section that just left.
     this.scrollEndFired = false;
     this.resolveHighlightsForSection(contents);
+    this.syncActiveBehind();
     this.sectionRenderedListeners.forEach((cb) => cb({ document: contents.document, sectionIndex: contents.sectionIndex }));
 
     // The section's fonts may still be loading; when they land, the text

@@ -6524,3 +6524,69 @@ them. Each item below translates a subjective note into a buildable rule.
 - **Applies to every scrolled book**, EPUBs included. It is one `EpubRenderer` with two flows,
   and splitting the profile by format would be the `if (format === "pdf")` that decision
   17c forbids.
+
+
+## 2026-12-13 (M56) — the reader lays out again when its height changes; the active-mark fix waits for a cause
+
+- **A height change re-lays out the reader.** `EpubRenderer` used to re-lay out on width
+  changes only. A box that got shorter kept a column taller than itself, and its foot line was
+  cut in half on screen (TASKS M56; reproduced on the desktop). Now the container's height is
+  pinned to whole pixels, exactly as its width has been since M19.6. That pin exists because
+  epub.js reads `clientHeight`, which rounds *up*. A height change goes through epub.js's own
+  window-resize path (`DefaultViewManager.resize`: views rebuilt, re-display at our CFI).
+  Calling `updateLayout()` the way a width change does would re-flow the body inside an iframe
+  still sized for the old height.
+- **Cost accepted:** a height change rebuilds the views, as a window resize already did.
+  Measured: it never runs on an ordinary or animated open. It runs once on entering
+  fullscreen, which was a 120 px dead band before.
+- **The active highlight stays an SVG `multiply` for now.** M56 made the Custom Highlight API
+  rewrite conditional on the blend failing to composite. It composites in every WebKit
+  available off the device, the iOS simulator included. Building the rewrite now would be
+  fixing a guess. The device check that decides it is in `ios/RUNBOOK.md` (the M56 run,
+  step 3).
+
+## 2026-12-14 (M56 device run) — annotations may merge; the open highlight paints behind the glyphs
+
+**Annotations may now merge.** This overturns 2026-09-01 (evening): "a highlight can join a
+thread, a thread can never join a thread". The operator set that rule and deferred merging
+"for now". The device run showed it was the wall they hit. Linking a quote to an existing
+annotation failed both ways: the panel's button was hidden, and a tap gave "This quote already
+belongs to a different annotation". The operator specified the replacement:
+- In select/add mode, tapping a quote that belongs to another annotation Y merges the
+  annotation being built (X quotes) **into Y**. Y keeps its note and conversation and ends with
+  X + Y quotes.
+- If Y has a note, the reader is asked first. If Y has nothing written, the merge just happens.
+- *Widened here:* a conversation counts like a note, so the reader is also asked when Y has
+  messages and no note. A conversation is the more valuable of the two, so it isn't joined
+  silently.
+- *Decided here, so nothing is lost:* the absorbed annotation's messages move to Y and are
+  listed by time. Its note is appended to Y's note and cleared from the absorbed primary, since
+  a linked anchor's note is shown nowhere. Its publish record goes, as when a thread is deleted.
+  Kind, importance and tags stay on each highlight. A bare highlight, with no thread and no
+  note, is not an annotation yet, so it still joins X through the existing "Add …?" step.
+
+Both entries now accept a tap on an existing highlight. The distinction between them existed
+only to keep the no-merge rule legible. "Add additional quotes" now shows on every open
+annotation, bare highlights included. The server keeps one guard: `POST /threads/:id/anchors`
+still refuses a highlight anchored elsewhere (409). Joining annotations is
+`POST /threads/:id/merge` (core `mergeThreads`), never a side effect of linking a quote.
+
+**The open highlight paints behind the glyphs.** The device answered the runbook's step 3. In
+the app's `WKWebView`, `mixBlendMode` computes to `multiply` and the text is still hidden, so
+the blend doesn't composite across the section iframe there. This is the condition M56 set for
+the Custom Highlight API fix, so the fix is built. The open mark's colour is painted inside the
+section document as `::highlight(mg-active)`, the same layer as `::selection`, from the `Range`
+the mark's CFI resolves to (`epub/activeMarkBehind.ts`). Its SVG rect stays at the resting wash
+and stays the hit target. Resting marks are unchanged. Where the API is missing, the SVG lift is
+capped at 0.5 instead (M56's fallback). PDF is untouched: its marks live in the same document
+as its text, so nothing there crosses an iframe.
+
+**Follow-up, same day: the select/add banner never sits over the page.** Over the page it hid
+the top line (a mark there couldn't be tapped), and a turning page, which is elevated above
+`.stage` (settled decision 14's one exception), cut it in half. The operator offered three
+options: hide the strip, make the banner movable, or another idea. The strip one is taken,
+because a mode that changes what a tap does deserves the chrome's own slot, and a movable
+banner would still be over the text wherever it was left. While the mode is on, the strip's
+controls slide out and the banner takes their slot. In fullscreen it is portaled to `<body>` at
+z 970, between the turning page (960) and a modal (1000). The link-quote row in
+ReaderView.module.css's z-table is gone, because the banner no longer lives in `.stage`.

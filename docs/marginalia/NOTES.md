@@ -11563,3 +11563,158 @@ chapter" at the bottom, with book % 77 → 100. Chromium (touch and wheel) and W
 Alice in Chromium: "Page 48 of 62" → 51. Its paginated count at the same pane is 68, because a
 page is a property of the layout in both flows. The paged view is unchanged: swipes still turn,
 and it still reads "Page N of M".
+
+## M56 — device defects — 2026-12-13
+
+Driven against a second dev instance with a scratch data dir (`PORT=5195`,
+`MARGINALIA_DATA_DIR` in the scratchpad, Vite on 5193 through a throwaway config), with the two
+fixture EPUBs. The operator's own app (5175) and library were not touched. Tools: Playwright
+Chromium and WebKit, plus mobile Safari on the iPad Pro 11" simulator (iOS 26.5) through
+safaridriver (`safari:useSimulator`). The installed Capacitor app was **not** run: getting a
+book into its on-device store needs the Files picker.
+
+**Covers: cause confirmed by reading, fixed.** `library/coverImage.ts` is the one loader:
+`fetch` → `Blob` → object URL. The bytes are cached per resource (LRU 120, like the texture
+cache), and each consumer makes and revokes its own URL. `BookCover` and
+`scene3d/useCoverTexture` both go through it; the texture decodes from the blob and revokes
+the URL once it has decoded. `fit()`'s 576-texel cap is unchanged. Desktop: Chromium and WebKit
+make one `fetch` per book (shared by the DOM cover and the 3D texture), and every cover image is
+a `blob:` URL. *iPad:* not run in the app (see the runbook's M56 run, step 1).
+
+**Keycaps: fixed.** `settings/useKeyCapsShown.ts` holds the rule: no `(any-pointer: coarse)`, or a
+keydown outside a text field seen this session. It listens on `window` in the capture phase.
+ReaderView's iframe keydown forwarder reports to it too, because a key pressed in the page
+never reaches `window`. `KeyCapAnchor` doesn't render the keycap at all until the rule allows
+it. Tested in jsdom: a coarse pointer hides it; a keydown in an `<input>` doesn't count; one on
+the body does.
+
+**An open highlight hides its text: not confirmed. Fix not applied.** The diagnostic was run:
+- The real tap-to-open flow in Chromium and WebKit, at 1280×800 and at 834×1112 with touch:
+  `mix-blend-mode` computes to `multiply` and the text under the 0.95 mark is readable.
+- Nothing between the mark and the page isolates it. Walking up from
+  `.marginalia-highlight`, no ancestor has `isolation`, a transform, `will-change`, opacity,
+  a filter or `contain`, either at rest or with the panel open.
+- iOS Simulator mobile Safari, paginated and scrolled, with the mark forced to 0.95: the text
+  shows through. Forcing `mix-blend-mode: normal` on top reproduces what the operator described:
+  a solid block with the text gone.
+
+So WebKit composites the blend across the iframe everywhere I could run it. The task
+conditioned the Custom Highlight API fix on that blend failing, so it isn't built. The one
+place left is the Capacitor `WKWebView` on the device. The runbook's M56 run, step 3, settles
+it in two console lines.
+
+**Narrow margins clip a half line: cause established, fixed.** The task's candidate (a) was
+right: the stage's clip height and the column height epub.js lays out disagreed. Two ways:
+1. `EpubRenderer.handleContainerResize` returned unless the **width** had changed. A box that
+   only changed height kept its old column. Reproduced on the desktop: give the margin wrapper
+   15 px more bottom padding and the container goes 602.8 → 587.8 while the iframe and the body
+   stay at 603. The foot line is then cut in half on screen and whole in the DOM, which is the
+   reported symptom (screenshot in the scratchpad). A real trigger is fullscreen: the box grew
+   to 722 under a 603 column and left a 120 px dead band. Exiting is the shrinking case.
+2. epub.js sizes the column from `clientHeight`, which rounds. A 602.81 px box got a 603 px
+   column, so every page overhung by 0.19 px.
+
+Static Narrow, by contrast, did **not** reproduce. Narrow at 1280×800 and at the four iPad
+viewports, both font extremes, WebKit and the iOS simulator: 0 clipped lines.
+
+→ The height is pinned to whole pixels like the width (`pinContainerSize`, from the wrapper's
+computed size, so a transform can't skew it). A height change goes through epub.js's own
+window-resize path, `DefaultViewManager.resize`. `updateLayout()` alone re-flows the body but
+leaves the iframe at the height it was created with (`IframeView.lock`). Before the stage
+exists, the resize path falls back to the gap alone; `resize()` would throw on
+`this.stage.size`. Seen once, before that guard: an early observation while the concurrent sweep
+was changing settings. After the fix: at rest, container = iframe = body (602/602/602,
+914/914/914); after the 15 px shrink, 587/587/587; in fullscreen, 722/722/722 on the same page;
+forcing a height change 0–800 ms into the load gives no error and matching sizes. On a direct
+open and on the animated open from the library, the height path ran zero times, so nothing new
+happens on an ordinary open.
+
+*Sweep (WebKit):* every margin × font 0.8 and 1.6 × single and auto × 834×1112 and 1194×834,
+14 pages each, from chapter 4 of Alice. Each page was checked for a line cut at the foot
+(`CLIPPED`) and for a line straddling the page's left or right edge (`STRADDLE`). A straddling
+line means the page stride and the columns disagree, which is how a line gets skipped.
+**32 of 32 configurations clean, 448 pages, no clipped or straddling line.** The same
+grid in Chromium at 1280×800 and 1440×900: also 32 of 32 (448 pages). Live margin changes
+(24 → 96 → 40 px, set on the open book the way ReaderView sets them): the column matches the
+box at every step. The page lands on the same text as the pre-change code, checked by stashing
+the change and running it again. The one case where the line you were on scrolls off, after
+two changes in a row, happens identically in the baseline: it's M53.5's known drift of up to
+a page back.
+
+*Not established:* what shrinks the box on the iPad. On the desktop it took fullscreen or a
+forced change. The fix doesn't depend on knowing: every height change now lays out again. The
+runbook's M56 run, step 4, asks the operator to note what came just before, if a cut line ever
+comes back.
+
+**A linked quote doesn't show: not reproduced.** Desktop, Jekyll, both engines:
+- Entry A ("Link a quote") with three more passages: two on the same page, one on the next.
+- Entry B ("Add additional quotes") from a note-only annotation.
+- A link into the next chapter, then reopening from the linked mark and from the primary.
+
+Every `POST /threads/:id/anchors` returned 201. The server's list and the panel's count agreed
+after each one ("1 of 2" … "1 of 4"). So on the desktop the row is written **and** shown.
+Two things the runs show:
+- The panel always shows the *primary* quote. A new link appears only as the count, and as
+  "2 of 2" when it comes earlier in the book than the primary. That may be what read as
+  "doesn't show".
+- `handleConfirmLinkQuote` returns with no error if `pendingSelection` is null when Add is
+  pressed. On the desktop only a click in the page clears it, but that silent return is where a
+  touch-only loss would hide.
+
+The runbook's M56 run, step 5, answers the task's question (written but not shown, or never
+written) without the inspector.
+
+### M56 device run — 2026-12-14 (operator, iPad app)
+
+- **Covers:** they load. Asked for: a book with no cover shows its title. Built for the DOM
+  tile and the 3D board.
+- **Keycaps, margin sweep:** fixed on the device.
+- **Open highlight:** still hidden in the app. `getComputedStyle(…).mixBlendMode` is
+  `"multiply"`, and the text is hidden anyway, so the blend doesn't composite across the
+  iframe in the `WKWebView` even though it does in Simulator Safari. That's the condition for
+  the planned fix, now built (`epub/activeMarkBehind.ts`). *A quirk of the transcript:* reading
+  `mixBlendMode` after forcing `normal` gave `multiply` again. The tap that came between
+  (`setEditableFocused` in the log) re-rendered the marks: every repaint removes and re-adds
+  them (`retintAll`), so an inline style set from the console doesn't survive one.
+- **Linked quotes:** a new linked set works (create, add, traverse with ‹ ›, numbered in book
+  order). Linking to an existing annotation failed both ways: no "Add additional quotes" on
+  the panel the operator opened (a bare highlight; the button was gated on a thread or a note),
+  and "This quote already belongs to a different annotation" on a tap. That wasn't a lost write.
+  It was the 2026-09-01 no-merge rule doing its job. → Merge built (decisions.md 2026-12-14).
+
+*Driven on the desktop (WebKit, scratch instance, Jekyll):*
+- The open mark is registered as `mg-active` in the section document while its SVG rect sits
+  at 0.22, and it clears when the panel closes. Readable on paper and ink.
+- A bare highlight's panel shows "Add additional quotes", and entry B accepts a tap on a bare
+  highlight.
+- From a fresh linked set (2 quotes), a tap on an annotation with a note asks
+  "“…” has a note. Add these 2 quotes to it?". After confirming, the panel follows the
+  surviving annotation ("1 of 3", its note kept) and the mode stays open.
+- A tap on a quote whose annotation has only a thread merges without asking.
+- A tap on a *linked anchor* of a noted annotation resolves to that annotation's primary, and
+  all four quotes end up under it.
+- Coverless book (cover forced to 404): the title is lettered on the Desk's 3D board, on the
+  shelf's spine (as before) and on the list tile. The strip thumbnail shows the initial.
+- *Found while driving:* the mode banner's pebble covered the top line of the page, so a mark
+  there couldn't be tapped while the mode was open. Fixed in the follow-up below.
+
+### M56 follow-up — 2026-12-14 (operator's second pass)
+
+- **Banner off the page.** The operator saw the same overlap, and saw the banner cut in half
+  by a turning page (it lived in `.stage`, under the elevated sheet). Their first suggestion
+  is the one built. While select/add mode is on, the strip's controls slide up and out
+  (`.stripStandDown`, `inert`, height kept so the page doesn't move) and the banner takes the
+  strip's slot. In fullscreen there's no strip, so the banner is portaled to `<body>`, fixed
+  at the top at z 970: above the turning page (960), below a modal (1000). A portal is needed
+  because `.wrapperFullscreen` is a z-50 stacking context. Driven in WebKit: the pebble ends
+  at 61 px and the page starts at 73. Whole mid-turn in both placements. The strip comes back
+  on exit.
+- **Open highlight still buried until the panel moved.** Moving the panel only calls
+  `setHighlights`, which stores the list and repaints no mark (`EpubRenderer.setHighlights`).
+  So the "refresh" is the screen region being repainted, not a second registration: the
+  `WKWebView` doesn't repaint the section iframe when `CSS.highlights` changes. →
+  `nudgeRepaint`: a two-frame `opacity: 0.9999` on the section `<body>` after every paint and
+  every clear. *Not verifiable off the device:* desktop WebKit repaints correctly without it.
+  If the text is still buried on the iPad, the next candidate is the parent's SVG pane
+  (`retintAll` re-adds the marks on open) rather than the iframe.
+

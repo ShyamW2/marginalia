@@ -3,6 +3,7 @@ import { MeshBasicMaterial, MeshStandardMaterial } from "three";
 import { PAGE_LIFT, bookParts, spineArc } from "./bookGeometry.js";
 import { spineTexture } from "./spineTexture.js";
 import { useCoverTexture } from "./useCoverTexture.js";
+import { titleCoverTexture } from "./titleCoverTexture.js";
 import { useSpinePalette } from "./useSpinePalette.js";
 import { useSpreadTexture } from "./useSpreadTexture.js";
 
@@ -143,9 +144,22 @@ export function Book3D({
     // when the size it was painted for actually moves.
   }, [resourceId, title, palette, height, arcLength]);
 
+  // A book with no cover art gets its title lettered on the board (M56),
+  // painted once its cover is known to be missing, never while it loads.
+  const titleCover = useMemo(
+    () => (texture === null && title ? titleCoverTexture(resourceId, title, palette, height / width) : null),
+    [texture, title, resourceId, palette, height, width],
+  );
   const coverMaterial = useMemo(
-    () => new MeshStandardMaterial(texture ? { map: texture, roughness: 0.62 } : { color: palette.binding, roughness: 0.7 }),
-    [texture, palette.binding],
+    () =>
+      new MeshStandardMaterial(
+        texture
+          ? { map: texture, roughness: 0.62 }
+          : titleCover
+            ? { map: titleCover, roughness: 0.7 }
+            : { color: palette.binding, roughness: 0.7 },
+      ),
+    [texture, titleCover, palette.binding],
   );
 
   // Shared unless a caller asks for its own paper — see `paperColor`.

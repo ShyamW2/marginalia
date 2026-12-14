@@ -112,3 +112,56 @@ the answers in NOTES.md "M54".
    gap, orphaned divider or empty row where a hidden control used to be.
 10. **Carried from M53:** step 7 of the M53 run (publish to a picked vault folder), then
     force-quit and publish again without re-picking.
+
+## The M56 run: device defects
+
+Build with `pnpm sync` and run from Xcode. Record the answers in NOTES.md "M56".
+
+1. **Covers.** The Desk, the shelf and the list each show every book's real cover, not the
+   lettered tile. (They load through `fetch` now, `web/src/library/coverImage.ts`.)
+2. **Keycaps.** With no keyboard attached, no keycap shows anywhere: the reader strip, the
+   Desk, Settings. Attach a hardware keyboard and press one key outside a text field (an arrow
+   in a book will do): the keycaps appear and stay for the session. Typing into a note with
+   the on-screen keyboard never brings them in.
+3. **An open highlight.** *Not reproduced off the device; this step is the diagnostic.* Open
+   a highlight (its panel open). Is its text readable through the colour? If it is hidden:
+   attach Safari's Web Inspector to the app and run
+   `getComputedStyle(document.querySelector(".marginalia-highlight")).mixBlendMode`, record it,
+   then run
+   `document.querySelectorAll(".marginalia-highlight").forEach(g => g.style.mixBlendMode = "normal")`.
+   If the page looks **the same** as before, the blend isn't compositing in the app and M56's
+   planned fix (paint the active mark behind the glyphs) applies. If the text *disappears only
+   now*, the blend was working and the cause is somewhere else: record which theme, which page
+   mode, and whether it was in fullscreen.
+4. **The margin sweep.** Narrow margins, smallest then largest text, single page then spread,
+   portrait then landscape: page through a whole chapter. Every page ends on a whole line, and
+   the next page starts with the line after it. Then repeat a few pages after entering and
+   leaving fullscreen, and after rotating. A cut line at the foot is a failure: note what you
+   did just before it appeared.
+5. **A linked quote.** *Not reproduced off the device.* Link three or four passages to one
+   annotation, by both routes ("Link a quote" on a selection, and "Add additional quotes" in an
+   open annotation), one of them in another chapter. After each **Add**, read the panel's count
+   ("1 of 3"). The panel always shows the first quote; a new one appears in the count and
+   behind ‹ ›. When one seems missing, close the panel and open it again: **if the count goes up
+   now**, the row was written and the panel didn't refetch. **If it doesn't**, it was never
+   written. Record which, and whether the banner still read "Add … to this annotation?" when
+   you tapped Add.
+
+_Re-check after the 2026-12-14 fixes (steps 1, 3 and 5 changed):_
+- **1b. A book with no cover** shows its title near the head of the board on the Desk, the
+  shelf and the list. A book whose cover is still loading never flashes the lettered board.
+- **3b.** Open a highlight: its colour sits *behind* the text, which reads as plainly as
+  unmarked text **at once**, without moving the panel. Close the panel: the strong colour
+  goes. Repeat in Ink.
+- **5c.** In select/add mode, the banner sits where the reader strip was (the strip's
+  controls slide away and come back on ×). Turn a page: the banner stays whole. In
+  fullscreen, it floats at the top and stays whole through a turn.
+- **5b.** Open a bare highlight (no note, no question): "Add additional quotes" is there. In
+  the mode, tap a quote that belongs to another annotation:
+  - if that annotation has a note or a conversation, the banner asks "… has a note. Add these
+    N quotes to it?". Confirm, and the panel moves to that annotation, with its note kept and
+    the count grown by N;
+  - if it has neither, it merges without asking.
+
+  Tapping a bare highlight still asks "Add … to this annotation?".
+

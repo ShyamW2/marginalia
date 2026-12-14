@@ -12,9 +12,17 @@
 }
 
 .fallback {
+  /* The title sizes to the tile: it renders from the reader's small cover up
+     to the Desk's 168 px face. */
+  container-type: inline-size;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
+  padding: 18% 12% 0;
+  box-sizing: border-box;
+  position: relative;
+  overflow: hidden;
   background: linear-gradient(
     160deg,
     var(--color-bg) 0%,
@@ -22,8 +30,54 @@
   );
 }
 
-.initial {
+.title {
   font-family: var(--font-serif);
-  font-size: 2rem;
+  font-size: clamp(9px, 12cqi, 22px);
+  line-height: 1.18;
+  font-weight: 500;
+  text-align: center;
   color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+
+.rule {
+  /* Spacing in the children's own rules: a `cqi` on the tile itself would
+     resolve against an ancestor container, not the tile. */
+  margin-top: 8cqi;
+  flex: none;
+  width: 24%;
+  height: 1px;
+  background: currentColor;
+  color: var(--color-text-muted);
+  opacity: 0.6;
+}
+
+.initial {
+  display: none;
+  font-family: var(--font-serif);
+  font-size: 60cqi;
+  line-height: 1;
+  color: var(--color-text-muted);
+}
+
+/* A query styles the tile's children, never the tile, and the reader strip
+   sets the tile to `display: block` — so the initial centres itself over the
+   whole tile rather than relying on the tile's flex. */
+@container (max-width: 72px) {
+  .title,
+  .rule {
+    display: none;
+  }
+  .initial {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
 }

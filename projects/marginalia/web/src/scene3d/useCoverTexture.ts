@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
-import { CanvasTexture, ImageLoader, SRGBColorSpace, Texture } from "three";
+import { CanvasTexture, SRGBColorSpace, Texture } from "three";
+import { fetchCover } from "../library/coverImage.js";
 import { LruCache } from "./lruCache.js";
-
-const loader = new ImageLoader();
 // Keyed by resource id: a shelf mounts every book at once, and books remount
 // on re-sort/re-filter — without a cache each remount would re-request and
 // re-upload the same cover.
@@ -48,6 +47,17 @@ function fit(image: HTMLImageElement): HTMLImageElement | HTMLCanvasElement {
   return canvas;
 }
 
+/** The cover's bytes as a decoded `<img>`, or `null` if they don't decode. */
+function decode(blob: Blob): Promise<HTMLImageElement | null> {
+  const url = URL.createObjectURL(blob);
+  const image = new Image();
+  return new Promise<HTMLImageElement | null>((resolve) => {
+    image.onload = () => resolve(image);
+    image.onerror = () => resolve(null);
+    image.src = url;
+  }).finally(() => URL.revokeObjectURL(url));
+}
+
 /**
  * Loads a book's cover art as a three.js texture from the same endpoint
  * `BookCover` uses, mirroring its own fallback contract: a missing cover
@@ -57,9 +67,13 @@ function fit(image: HTMLImageElement): HTMLImageElement | HTMLCanvasElement {
  *
  * The returned texture's `image` is a plain 2D image source, which is also what
  * `useSpinePalette` samples the binding colour out of.
+ *
+ * `undefined` while loading, `null` when the book has no cover (M56: `Book3D`
+ * letters the title on a coverless board, and must not flash that lettering
+ * on a book whose art is still on its way).
  */
-export function useCoverTexture(resourceId: string): Texture | null {
-  const [texture, setTexture] = useState<Texture | null>(() => cache.get(resourceId) ?? null);
+export function useCoverTexture(resourceId: string): Texture | null | undefined {
+  const [texture, setTexture] = useState<Texture | null | undefined>(() => cache.get(resourceId));
 
   useEffect(() => {
     const cached = cache.get(resourceId);
@@ -68,9 +82,21 @@ export function useCoverTexture(resourceId: string): Texture | null {
       return;
     }
     let cancelled = false;
-    loader.load(
-      `/api/resources/${resourceId}/cover`,
-      (image) => {
+    setTexture(undefined);
+    // Through `fetch`, not three's `ImageLoader` (an `<img>`), which the iOS
+    // host can't answer (M56; `library/coverImage.ts`). The object URL lives
+    // only until the image has decoded: a decoded `<img>` stays drawable after
+    // its URL is revoked, which is all the texture (and `useSpinePalette`)
+    // needs of it.
+    void fetchCover(resourceId)
+      .then((blob) => (blob && !cancelled ? decode(blob) : null))
+      .then((image) => {
+        if (!image) {
+          // Expected for a book with no cover art (BookCover.tsx shows its
+          // lettered tile for the same case) — not an error worth surfacing.
+          if (!cancelled) setTexture(null);
+          return;
+        }
         const source = fit(image);
         // CanvasTexture when it was resampled (it carries a canvas), a plain
         // Texture when the source was already small enough.
@@ -80,14 +106,7 @@ export function useCoverTexture(resourceId: string): Texture | null {
         loaded.needsUpdate = true;
         cache.set(resourceId, loaded);
         if (!cancelled) setTexture(loaded);
-      },
-      undefined,
-      () => {
-        // Expected for a book with no cover art (BookCover.tsx's onError
-        // path does the same) — not an error worth surfacing.
-        if (!cancelled) setTexture(null);
-      },
-    );
+      });
     return () => {
       cancelled = true;
     };

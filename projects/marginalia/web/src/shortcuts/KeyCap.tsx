@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useKeyCapsShown } from "../settings/useKeyCapsShown.js";
 import styles from "./KeyCap.module.css";
 
 interface KeyCapAnchorProps {
@@ -20,15 +21,22 @@ interface KeyCapAnchorProps {
  * on the keycap itself — it's decoration layered over a control that already
  * carries its own accessible name (`aria-label`/`title`), never the only way
  * to discover what the key does.
+ *
+ * M56: on a touch device the keycap isn't rendered at all until a hardware
+ * keyboard has been used (`useKeyCapsShown`) — a hint for a key you have no
+ * way to press is noise.
  */
 export function KeyCapAnchor({ shortcutKey, modifier, children, className }: KeyCapAnchorProps) {
+  const shown = useKeyCapsShown();
   const label = shortcutKey.length === 1 ? shortcutKey.toUpperCase() : shortcutKey;
   return (
     <span className={[styles.anchor, className].filter(Boolean).join(" ")}>
       {children}
-      <span aria-hidden="true" className={styles.keycap}>
-        {modifier ? `${modifier}${label}` : label}
-      </span>
+      {shown && (
+        <span aria-hidden="true" className={styles.keycap}>
+          {modifier ? `${modifier}${label}` : label}
+        </span>
+      )}
     </span>
   );
 }
