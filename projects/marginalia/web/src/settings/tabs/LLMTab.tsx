@@ -23,9 +23,14 @@ export function LLMTab() {
         to be Claude. The name shown next to an answer comes from the endpoint you
         configured here, never from what the model itself says it is.
       </p>
+      {/* M61: the two roles side by side; one whose editor is open takes the
+          whole row (ProviderPicker sets data-editing). */}
+      <div className={`${styles.pair} ${styles.pairRoles}`}>
+        <ProviderPicker role="query" variant="full" />
+        <ProviderPicker role="digest" variant="full" />
+      </div>
+      {/* Once per machine, so after the choices made per role (M61). */}
       {host?.cliProviders && <ProviderAuth />}
-      <ProviderPicker role="query" variant="full" />
-      <ProviderPicker role="digest" variant="full" />
     </>
   );
 }

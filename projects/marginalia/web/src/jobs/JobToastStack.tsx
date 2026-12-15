@@ -1,30 +1,8 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Job } from "@marginalia/shared";
 import { useJobs } from "./JobsContext.js";
+import { JOB_KIND_LABEL as KIND_LABEL, jobStatusLine } from "./jobLabels.js";
 import styles from "./JobToastStack.module.css";
-
-const KIND_LABEL: Record<Job["kind"], string> = {
-  digest: "Digest",
-  thematic: "Thematic reading",
-  "theme-tagging": "Theme tagging",
-  "theme-distillation": "Theme distillation",
-  "audio-render": "Rendering audio",
-  "cast-scan": "Casting",
-  "pdf-import": "Importing PDF",
-};
-
-function summary(job: Job): string {
-  switch (job.status) {
-    case "running":
-      return job.progress.message ?? (job.progress.total > 0 ? `${job.progress.current} of ${job.progress.total}` : "Working…");
-    case "completed":
-      return "Done";
-    case "cancelled":
-      return "Cancelled";
-    case "failed":
-      return "Failed";
-  }
-}
 
 /**
  * The dismissible per-job progress popup (M20.6, TASKS.md): pops up when a
@@ -62,7 +40,8 @@ export function JobToastStack() {
               <div className={styles.row}>
                 <div className={styles.text}>
                   <span className={styles.title}>{KIND_LABEL[job.kind]}</span>
-                  <span className={styles.meta}>{summary(job)}</span>
+                  <span className={styles.meta}>{jobStatusLine(job)}</span>
+                  {job.status === "failed" && job.error && <span className={styles.reason}>{job.error}</span>}
                 </div>
                 <button
                   type="button"

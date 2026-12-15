@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { cancelJob, getJob, listJobs, startJob, subscribeAllJobs, subscribeJob } from "./registry.js";
+import { LLMError } from "../llm/provider.js";
 
 function deferred<T = void>() {
   let resolve!: (value: T) => void;
@@ -12,6 +13,27 @@ function deferred<T = void>() {
 }
 
 describe("job registry", () => {
+  it("M60: a runner's resolved string becomes the finished job's summary", async () => {
+    const job = startJob("publish", "res-1", "Book", async () => "3 notes, 1 new concept, 2 linked");
+    expect(job.summary).toBeNull();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(getJob(job.id)?.summary).toBe("3 notes, 1 new concept, 2 linked");
+  });
+
+  it("M60: a provider failure reads as a sentence, with the provider's own words after it", async () => {
+    const coded = startJob("digest", "res-1", "Book", async () => {
+      throw new LLMError("rate_limit");
+    });
+    const worded = startJob("digest", "res-1", "Book", async () => {
+      throw new LLMError("auth", "invalid x-api-key");
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(getJob(coded.id)?.error).toBe("Rate limited by the LLM provider. Try again shortly.");
+    expect(getJob(worded.id)?.error).toBe(
+      "The LLM provider rejected its credentials. Check the profile in Settings. (invalid x-api-key)",
+    );
+  });
+
   it("starts running and shows up in listJobs/getJob immediately", async () => {
     const gate = deferred();
     const job = startJob("digest", "res-1", "Middlemarch", async () => {

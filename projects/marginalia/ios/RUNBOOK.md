@@ -208,3 +208,33 @@ NOTES.md "M58 + M59".
    under the finger, and a long swipe closes with a crossfade on release.
 8. **Desk and shelf titles** (M59). Switch Desk ↔ Shelf: "The Desk" and "The Shelf" sit in the
    same place.
+
+## The M60 + M61 run: publish, and Settings
+
+Same build as the M58 + M59 run, and the same session if convenient. Record the answers in
+NOTES.md "M60 + M61". Needs a vault folder picked in Settings → Desk, and a book with highlights
+in at least two colours and a digest.
+
+1. **Publish shows its progress and its result** (M60). From the reader's strip, tap Publish. The
+   sheet opens with Annotations ticked. Tick Quotes, untick one colour, tick Digest, and tap
+   Publish. The toast and the tray (`t`, or the tray icon) show "Writing notes · n of N", then a
+   summary. In the Files app, the vault folder has `Readings/<book>/Quotes.md`, `Digest.md` and
+   `Chapters/`. Open the sheet again: your choice is still there. Publish again: "Already up to
+   date". Then edit `Digest.md` in another app and publish: the summary says one note was left
+   alone, and your edit is still there.
+2. **A failure says why** (M60). Turn off Wi-Fi, leave Annotations ticked on a book with an
+   answered, unpublished conversation, and publish. The tray row says why it failed (a network
+   sentence, not "Failed" alone) and keeps saying it until you tap ×.
+3. **Settings fits, and applies as you go** (M61). In landscape, open Settings over a book. The
+   sheet is wide, and Reading and Highlights show everything without scrolling. On Reading, tap
+   Generous: the book behind re-lays out at once, with no Save anywhere. On LLM, scroll to the
+   bottom: the dividers stay where they were.
+4. **Rename a highlight colour by holding it** (M61). On Highlights, press and hold a tile for
+   half a second: it becomes a name field, with no copy/paste callout. Type a name and press
+   Return; the reader's colour pill shows the new name. Starting a scroll on a tile must not open
+   the rename. There is no colour picker anywhere.
+5. **A wrong key is caught before it's used** (M61). Edit the query profile, change one character
+   of the key, and tap "Check & save". It says why it failed and keeps the old key, and "Save
+   anyway" appears. Put the key back and "Check & save": it says Connected and closes.
+6. **The tray on the Desk** (NOTES "M60 + M61"). Open the tray on the Desk with five or more
+   rows. Is there a beige slab under it, the width of the tray? Headless Chromium draws one.

@@ -33,6 +33,7 @@ const RESOURCE_SCOPED_TABLES = [
   "theme_parents",
   "audio_state",
   "book_cast",
+  "vault_projections",
 ] as const;
 
 interface ResourceRow {

@@ -28,6 +28,23 @@ interface JobsContextValue {
    * removes it from this set — never touches the job itself. */
   toastIds: string[];
   dismissToast: (id: string) => void;
+  /** M60: removes a finished job's row from the tray (and its toast). Local
+   * to this browser, remembered across reloads, and never touches the job. */
+  dismissJob: (id: string) => void;
+}
+
+const DISMISSED_KEY = "marginalia:dismissed-jobs";
+// The registry keeps at most 50 finished jobs; this only needs to outlive them.
+const DISMISSED_CAP = 100;
+
+function readDismissed(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_KEY);
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
 }
 
 const JobsContext = createContext<JobsContextValue | null>(null);
@@ -44,6 +61,7 @@ export function JobsProvider({ children }: { children: ReactNode }) {
   const [jobsById, setJobsById] = useState<Map<string, Job>>(new Map());
   const [cancellingIds, setCancellingIds] = useState<Set<string>>(new Set());
   const [toastIds, setToastIds] = useState<Set<string>>(new Set());
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => readDismissed());
 
   const upsert = useCallback((job: Job) => {
     setJobsById((prev) => {
@@ -107,17 +125,28 @@ export function JobsProvider({ children }: { children: ReactNode }) {
       // stream above delivers the instant the job is created — this just
       // avoids a visible gap between "the POST returned" and "the first
       // SSE event arrived".
-      upsert({
-        id: info.id,
-        kind: info.kind,
-        resourceId: info.resourceId,
-        resourceTitle: info.resourceTitle,
-        detail: null,
-        status: "running",
-        progress: { current: 0, total: 0, message: null },
-        error: null,
-        startedAt: new Date().toISOString(),
-        finishedAt: null,
+      //
+      // M60, found live: only if the stream hasn't already delivered it. A
+      // fast job (a publish with nothing to distill) can finish before the
+      // POST's response is handled, and a stub written over that finished
+      // job read "Working…" until the 15s poll below corrected it.
+      setJobsById((prev) => {
+        if (prev.has(info.id)) return prev;
+        const next = new Map(prev);
+        next.set(info.id, {
+          id: info.id,
+          kind: info.kind,
+          resourceId: info.resourceId,
+          resourceTitle: info.resourceTitle,
+          detail: null,
+          status: "running",
+          progress: { current: 0, total: 0, message: null },
+          error: null,
+          summary: null,
+          startedAt: new Date().toISOString(),
+          finishedAt: null,
+        });
+        return next;
       });
       // Toasts stay opt-in through this call, never from the stream above —
       // chapter-ahead audio rendering would otherwise pop a popup over the
@@ -125,7 +154,7 @@ export function JobsProvider({ children }: { children: ReactNode }) {
       // failure in a new costume).
       setToastIds((prev) => new Set(prev).add(info.id));
     },
-    [upsert],
+    [],
   );
 
   const dismissToast = useCallback((id: string) => {
@@ -142,14 +171,35 @@ export function JobsProvider({ children }: { children: ReactNode }) {
     void requestCancelJob(id);
   }, []);
 
+  const dismissJob = useCallback(
+    (id: string) => {
+      dismissToast(id);
+      setDismissedIds((prev) => {
+        const next = new Set(prev).add(id);
+        const trimmed = [...next].slice(-DISMISSED_CAP);
+        try {
+          window.localStorage.setItem(DISMISSED_KEY, JSON.stringify(trimmed));
+        } catch {
+          // storage full or unavailable: the row is still gone for this session
+        }
+        return new Set(trimmed);
+      });
+    },
+    [dismissToast],
+  );
+
   const jobs = useMemo(
-    () => [...jobsById.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt)),
-    [jobsById],
+    () =>
+      [...jobsById.values()]
+        // A running job is never hidden: dismissing is offered only once it settles.
+        .filter((j) => j.status === "running" || !dismissedIds.has(j.id))
+        .sort((a, b) => b.startedAt.localeCompare(a.startedAt)),
+    [jobsById, dismissedIds],
   );
 
   const value = useMemo<JobsContextValue>(
-    () => ({ jobs, cancellingIds, cancel, registerStarted, toastIds: [...toastIds], dismissToast }),
-    [jobs, cancellingIds, cancel, registerStarted, toastIds, dismissToast],
+    () => ({ jobs, cancellingIds, cancel, registerStarted, toastIds: [...toastIds], dismissToast, dismissJob }),
+    [jobs, cancellingIds, cancel, registerStarted, toastIds, dismissToast, dismissJob],
   );
 
   return <JobsContext.Provider value={value}>{children}</JobsContext.Provider>;

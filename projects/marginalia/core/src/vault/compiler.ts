@@ -4,7 +4,15 @@
 // boundary in shared/.
 import { z } from "zod/v4";
 import type { Db } from "../platform/db.js";
-import type { Highlight, HighlightWithThread, Message, PublishResult, Resource } from "@marginalia/shared";
+import {
+  DEFAULT_PUBLISH_OPTIONS,
+  type Highlight,
+  type HighlightWithThread,
+  type Message,
+  type PublishOptions,
+  type PublishResult,
+  type Resource,
+} from "@marginalia/shared";
 import { listHighlightsForThread, listHighlightsWithThreadsForResource } from "../annotations/highlights.js";
 import { isReaderOrigin } from "../annotations/highlightOrigin.js";
 import { listMessagesForThread } from "../annotations/threads.js";
@@ -27,6 +35,14 @@ import {
   listPublishedNotesForResource,
   recordPublish,
 } from "./publishStore.js";
+import {
+  buildProjections,
+  listPublishedProjections,
+  writeProjection,
+  writeVaultFileIfChanged,
+  type KindLabels,
+} from "./projections.js";
+import { getRawSettings } from "../settings/store.js";
 
 const ThreadDistillationSchema = z.object({
   title: z.string(),
@@ -216,10 +232,18 @@ async function writeBookOverview(
   for (const note of listPublishedNotesForResource(db, resource.id)) {
     if (await existsInVault(vaultPath, note.notePath)) notes.push(note);
   }
-  if (notes.length === 0) return;
+  const projections = await listPublishedProjections(db, vaultPath, resource.id);
+  if (notes.length === 0 && projections.length === 0) return;
 
   const author = resource.author ?? "Unknown";
   const noteLines = notes.map((n) => `- [[${stripMdExt(n.notePath)}]]`).join("\n");
+  // M60: "Also published" — the book-level projections, so the overview is
+  // still the one place every note of this book is reachable from.
+  const projectionLines = projections.map((p) => `- [[${stripMdExt(p.relPath)}|${p.label}]]`).join("\n");
+  const sections = [
+    notes.length > 0 ? `## Notes\n\n${noteLines}\n` : "",
+    projections.length > 0 ? `## Also published\n\n${projectionLines}\n` : "",
+  ].filter(Boolean);
   const content = `---
 title: ${yamlString(resource.title)}
 author: ${yamlString(author)}
@@ -229,11 +253,8 @@ author: ${yamlString(author)}
 
 *${author}*
 
-## Notes
-
-${noteLines}
-`;
-  await writeVaultFile(
+${sections.join("\n")}`;
+  await writeVaultFileIfChanged(
     vaultPath,
     join("Readings", sanitizeFilename(resource.title), "_Book.md"),
     content,
@@ -251,44 +272,108 @@ ${noteLines}
  * would break the "publish again -> no changes" idempotency contract; the
  * row-existence check sidesteps that entirely. SPEC-GAP logged in NOTES.md.
  */
+/** M60: what the job reports as it goes — the tray's stage and its count. */
+export type PublishProgress = (progress: { current: number; total: number; message: string }) => void;
+
+export interface PublishRunOptions {
+  /** What this book publishes (M60). Defaults to annotations only, which is
+   * what every publish did before M60. */
+  options?: PublishOptions;
+  onProgress?: PublishProgress;
+  signal?: AbortSignal;
+}
+
+/** Thrown when annotations are on, a thread needs distilling, and no
+ * provider is configured — the one case publish still needs a model. */
+export class PublishNeedsProviderError extends Error {
+  constructor() {
+    super("Configure an LLM provider in Settings first, or turn off annotations for this book.");
+    this.name = "PublishNeedsProviderError";
+  }
+}
+
+function kindLabelsFrom(db: Db): KindLabels {
+  const raw = getRawSettings(db);
+  return {
+    rose: raw.kindLabelRose,
+    sage: raw.kindLabelSage,
+    honey: raw.kindLabelHoney,
+    slate: raw.kindLabelSlate,
+  };
+}
+
+/**
+ * Compiles a resource into the vault (SPEC vault/compiler.ts). Annotations:
+ * every not-yet-published thread. "Up to date" has no cheap staleness signal
+ * beyond a publishes row existing — the ledger has no message-count/version
+ * column — so a thread with a row (and whose note is still actually present
+ * at this vault path — see existsInVault) is treated as up to date and never
+ * re-extracted. Re-running extract() unconditionally on identical input
+ * isn't guaranteed byte-identical (LLM output varies run to run), which
+ * would break the "publish again -> no changes" idempotency contract; the
+ * row-existence check sidesteps that entirely. SPEC-GAP logged in NOTES.md.
+ *
+ * M60: then the deterministic projections the book's options ask for
+ * (projections.ts), each written only when its bytes change.
+ */
 export async function publishResource(
   db: Db,
-  provider: LLMProvider,
+  provider: LLMProvider | null,
   resourceId: string,
   vaultPath: string,
+  run: PublishRunOptions = {},
 ): Promise<PublishResult> {
   const resource = getResourceById(db, resourceId);
   if (!resource) {
     throw new Error("resource_not_found");
   }
+  const options = run.options ?? DEFAULT_PUBLISH_OPTIONS;
+  const throwIfAborted = () => {
+    if (run.signal?.aborted) throw new Error("cancelled");
+  };
 
   // M35 §C6: unconditional, regardless of §C7's toggle — a thematic-origin
   // primary highlight (§C5) never reaches the vault, even in the edge case
   // where a reader started and answered a conversation on one.
-  const answeredHighlights = listHighlightsWithThreadsForResource(db, resourceId).filter(
-    (h): h is HighlightWithThread & { thread: NonNullable<HighlightWithThread["thread"]> } =>
-      h.thread !== null && h.thread.hasAnswer && isReaderOrigin(h),
-  );
+  const answeredHighlights = options.annotations
+    ? listHighlightsWithThreadsForResource(db, resourceId).filter(
+        (h): h is HighlightWithThread & { thread: NonNullable<HighlightWithThread["thread"]> } =>
+          h.thread !== null && h.thread.hasAnswer && isReaderOrigin(h),
+      )
+    : [];
+
+  // A ledger row alone isn't enough — if the vault path changed since this
+  // thread was published (a different vault, or the same vault re-created
+  // elsewhere), the note it points at may no longer exist. Re-publish in
+  // that case rather than silently leaving the new vault without it. The
+  // index `i` is kept with each pending thread: it names the note file.
+  const pending: { highlight: (typeof answeredHighlights)[number]; index: number }[] = [];
+  for (let i = 0; i < answeredHighlights.length; i++) {
+    const existingRecord = getPublishRecord(db, answeredHighlights[i].thread.id);
+    if (existingRecord && (await existsInVault(vaultPath, existingRecord.notePath))) continue;
+    pending.push({ highlight: answeredHighlights[i], index: i });
+  }
+  if (pending.length > 0 && !provider) throw new PublishNeedsProviderError();
+
+  const projections = buildProjections(db, resource, options, kindLabelsFrom(db));
+  const total = pending.length + projections.length;
+  let done = 0;
+  const report = (stage: string) =>
+    run.onProgress?.({ current: done, total, message: total > 0 ? `${stage} · ${done} of ${total}` : stage });
 
   let notes = 0;
+  let skipped = 0;
   let conceptsCreated = 0;
   let conceptsLinked = 0;
   // Concepts already on disk, plus any created earlier in this same run —
   // so a second thread in this run can match a concept the first just made.
-  const knownConcepts = await listExistingConcepts(vaultPath);
+  const knownConcepts = pending.length > 0 ? await listExistingConcepts(vaultPath) : [];
 
-  for (let i = 0; i < answeredHighlights.length; i++) {
-    const highlight = answeredHighlights[i];
+  if (pending.length > 0) report("Extracting concepts");
+  for (const { highlight, index } of pending) {
+    throwIfAborted();
     const threadId = highlight.thread.id;
-
-    // A ledger row alone isn't enough — if the vault path changed since this
-    // thread was published (a different vault, or the same vault re-created
-    // elsewhere), the note it points at may no longer exist. Re-publish in
-    // that case rather than silently leaving the new vault without it.
-    const existingRecord = getPublishRecord(db, threadId);
-    if (existingRecord && (await existsInVault(vaultPath, existingRecord.notePath))) continue;
-
-    const nn = String(i + 1).padStart(2, "0");
+    const nn = String(index + 1).padStart(2, "0");
     // M35 §D5a: every anchor of this thread, reading-order — falls back to
     // the primary highlight alone if `thread_anchors` somehow has nothing
     // (shouldn't happen; createThread/migration 34 both guarantee coverage).
@@ -296,10 +381,11 @@ export async function publishResource(
     const effectiveSources = sources.length > 0 ? sources : [highlight];
     const chapterTitles = resource.metadata.chapterTitles;
     const messages = listMessagesForThread(db, threadId);
-    const distillation = await provider.extract({
+    const distillation = await provider!.extract({
       instructions: DISTILL_INSTRUCTIONS,
       input: buildDistillInput(effectiveSources, chapterTitles, messages),
       schema: ThreadDistillationSchema,
+      signal: run.signal,
     });
 
     const noteRelPath = join(
@@ -335,11 +421,23 @@ export async function publishResource(
     await writeVaultFile(vaultPath, noteRelPath, noteContent);
     recordPublish(db, threadId, noteRelPath, contentHash);
     notes++;
+    done++;
+    report("Extracting concepts");
+  }
+
+  if (projections.length > 0) report("Writing notes");
+  for (const note of projections) {
+    throwIfAborted();
+    const outcome = await writeProjection(db, vaultPath, resourceId, note);
+    if (outcome === "written") notes++;
+    if (outcome === "skipped") skipped++;
+    done++;
+    report("Writing notes");
   }
 
   await writeBookOverview(db, vaultPath, resource);
 
-  return { notes, conceptsCreated, conceptsLinked };
+  return skipped > 0 ? { notes, conceptsCreated, conceptsLinked, skipped } : { notes, conceptsCreated, conceptsLinked };
 }
 
 const NOTEPAD_DISTILLATION_SCHEMA = z.object({

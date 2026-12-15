@@ -9,7 +9,7 @@ import type {
   SpreadMode,
 } from "@marginalia/shared";
 import { Toast } from "../app/Toast.js";
-import { formatPublishSummary, runPublish } from "../library/publish.js";
+import { usePublishSheet } from "../library/PublishSheet.js";
 import {
   captureOverlayOrigin,
   readPendingOverlayOrigin,
@@ -94,7 +94,8 @@ export function ReaderPage({
   // to the spread-mode default on every reload.
   const [readerPaneWidth, setReaderPaneWidth] = useState<ReaderPaneWidth | null>(null);
   const [notFound, setNotFound] = useState(false);
-  const [publishing, setPublishing] = useState(false);
+  // M60: Publish opens the sheet; the job it starts is the tray's to show.
+  const { openPublishSheet, isPublishing } = usePublishSheet();
   const [toast, setToast] = useState<{ message: string; tone: "success" | "error" } | null>(null);
   const reducedMotion = Boolean(useReducedMotion());
   // Captured once, lazily, at mount — not read live from `location` on every
@@ -287,17 +288,11 @@ export function ReaderPage({
     );
   }
 
-  async function handlePublish() {
+  function handlePublish() {
     if (!resource) return;
-    setPublishing(true);
-    const outcome = await runPublish(resource.id);
-    setPublishing(false);
-    setToast(
-      outcome.ok
-        ? { message: formatPublishSummary(outcome.result), tone: "success" }
-        : { message: outcome.message, tone: "error" },
-    );
+    openPublishSheet({ id: resource.id, title: resource.title });
   }
+  const publishing = resource ? isPublishing(resource.id) : false;
 
   // M20.7: the ready room (title bar + ReaderView) waits on the fetch below
   // exactly as before; the opening overlay does not — it renders from `id`

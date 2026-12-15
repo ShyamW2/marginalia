@@ -421,9 +421,28 @@ function FadingLayer({ fade, children }: { fade: LayerFade | null; children: Rea
         }
       });
       if (flipped.length === 0) return;
+      // `compile` walks every mesh, visible or not, and reads each entry of a
+      // material array: a hole (a book whose per-face material hasn't been
+      // assigned yet) threw inside it, which also left a render state pushed
+      // on three's internal stack (found 2026-12-15, M61's Settings run). The
+      // holes are closed for the call and put back after; nothing is drawn.
+      const holed: { mesh: Mesh; materials: Material[] }[] = [];
+      group.traverse((object) => {
+        const mesh = object as Mesh;
+        if (!Array.isArray(mesh.material)) return;
+        // By index: the array can be sparse, and `some`/`filter` skip holes.
+        const materials = mesh.material;
+        const whole: Material[] = [];
+        for (let i = 0; i < materials.length; i++) if (materials[i]) whole.push(materials[i]);
+        if (whole.length !== materials.length) {
+          holed.push({ mesh, materials });
+          mesh.material = whole;
+        }
+      });
       try {
         gl.compile(group, camera, scene);
       } finally {
+        for (const { mesh, materials } of holed) mesh.material = materials;
         for (const material of flipped) {
           material.transparent = false;
           material.needsUpdate = true;

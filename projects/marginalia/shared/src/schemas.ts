@@ -618,8 +618,26 @@ export const PublishResultSchema = z.object({
   notes: z.number().int().nonnegative(),
   conceptsCreated: z.number().int().nonnegative(),
   conceptsLinked: z.number().int().nonnegative(),
+  /** M60: projection notes left alone because they were edited in the vault,
+   * or a file we didn't write already sat at the path (SPEC "Ownership").
+   * Optional: the notepad publish never skips. */
+  skipped: z.number().int().nonnegative().optional(),
 });
 export type PublishResult = z.infer<typeof PublishResultSchema>;
+
+/** M60 (SPEC "What to publish"): per book, what the vault compiler writes.
+ * Every field has a default, so a book with no stored choice publishes what
+ * it did before M60: annotations only. */
+export const PublishOptionsSchema = z.object({
+  annotations: z.boolean().default(true),
+  quotes: z.boolean().default(false),
+  /** By slot, never by label (decision 16). */
+  quoteKinds: z.array(z.enum(["rose", "sage", "honey", "slate"])).default(["rose", "sage", "honey", "slate"]),
+  digest: z.boolean().default(false),
+  thematic: z.boolean().default(false),
+});
+export type PublishOptions = z.infer<typeof PublishOptionsSchema>;
+export const DEFAULT_PUBLISH_OPTIONS: PublishOptions = PublishOptionsSchema.parse({});
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -1644,6 +1662,7 @@ export const JobKindSchema = z.enum([
   "audio-render",
   "cast-scan",
   "pdf-import",
+  "publish",
 ]);
 export type JobKind = z.infer<typeof JobKindSchema>;
 
@@ -1678,6 +1697,10 @@ export const JobSchema = z.object({
   status: JobStatusSchema,
   progress: JobProgressSchema,
   error: z.string().nullable(),
+  /** M60: what a completed job produced, in one line ("3 notes, 1 new
+   * concept, 2 linked") — the line a toast used to carry for publish. Null
+   * while running and for jobs with nothing to say beyond "Done". */
+  summary: z.string().nullable().default(null),
   startedAt: z.string(),
   finishedAt: z.string().nullable(),
 });

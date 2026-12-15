@@ -112,6 +112,37 @@
   cursor: default;
 }
 
+/* M60: the reason a job failed, whole — it wraps rather than truncating,
+   because the end of the sentence is usually the part that says what to do. */
+.rowReason {
+  margin: 0.25rem 0 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.dismissButton {
+  flex: none;
+  width: 1.4rem;
+  height: 1.4rem;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.dismissButton:hover {
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-text) 8%, transparent);
+}
+.dismissButton:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
 .rowMeta {
   margin-top: 0.15rem;
   font-size: 0.75rem;

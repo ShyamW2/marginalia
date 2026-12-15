@@ -1,5 +1,4 @@
 import type {
-  HighlightKind,
   PageNumberMode,
   PageTransition,
   ReaderMargin,
@@ -8,7 +7,6 @@ import type {
 } from "@marginalia/shared";
 import { Button } from "../../controls/Button.js";
 import { Slider } from "../../controls/Slider.js";
-import { DEFAULT_KIND_LABELS, HIGHLIGHT_KINDS } from "../../reader/highlightKinds.js";
 import { useCoarsePointer } from "../useCoarsePointer.js";
 import styles from "../SettingsPage.module.css";
 
@@ -16,16 +14,6 @@ interface ReadingTabProps {
   form: Settings;
   update: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
 }
-
-// M30 A (decisions.md 2026-08-24, settled decision 16): the label is a
-// setting, the hue is not — this only maps a kind to its Settings field, it
-// never touches `--kind-*` in theme.css.
-const KIND_LABEL_FIELD: Record<HighlightKind, "kindLabelRose" | "kindLabelSage" | "kindLabelHoney" | "kindLabelSlate"> = {
-  rose: "kindLabelRose",
-  sage: "kindLabelSage",
-  honey: "kindLabelHoney",
-  slate: "kindLabelSlate",
-};
 
 // M22.5: "every 0.05" — today's step, i.e. the predetermined sizes the
 // reader already supports — generated so the top of the range can't
@@ -43,81 +31,91 @@ for (let d = TEXT_SIZE_MIN; d <= TEXT_SIZE_MAX + 1e-9; d += 0.05) {
   TEXT_SIZE_DETENTS.push(Math.round(d * 100) / 100);
 }
 
+/** One labelled row of pill toggles — the shape every choice on this tab has. */
+function Choice<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className={styles.field}>
+      <span className={styles.label}>{label}</span>
+      <div className={styles.providerToggle} role="group" aria-label={label}>
+        {options.map((option) => (
+          <Button
+            key={option.value}
+            variant="outline"
+            size="sm"
+            className={styles.providerButton}
+            pressed={value === option.value}
+            onClick={() => onChange(option.value)}
+          >
+            {option.label}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ReadingTab({ form, update }: ReadingTabProps) {
   const coarsePointer = useCoarsePointer();
+  // M61: every control applies as it changes, and the open book previews it
+  // (settingsBus). Related pairs share a row when the sheet is wide enough.
   return (
     <>
-      <div className={styles.field}>
-        <label className={styles.label}>Page margins</label>
-        <div className={styles.providerToggle} role="group" aria-label="Page margins">
-          {(
-            [
-              { value: "narrow", label: "Narrow" },
-              { value: "normal", label: "Normal" },
-              { value: "wide", label: "Wide" },
-              { value: "generous", label: "Generous" },
-            ] satisfies { value: ReaderMargin; label: string }[]
-          ).map((option) => (
-            <Button
-              key={option.value}
-              variant="outline"
-              size="sm"
-              className={styles.providerButton}
-              pressed={form.readerMargin === option.value}
-              onClick={() => update("readerMargin", option.value)}
-            >
-              {option.label}
-            </Button>
-          ))}
-        </div>
+      <div className={styles.pair}>
+        <Choice<SpreadMode>
+          label="Page layout"
+          value={form.spreadMode}
+          options={[
+            { value: "single", label: "Single page" },
+            { value: "auto", label: "Two-page spread" },
+          ]}
+          onChange={(v) => update("spreadMode", v)}
+        />
+        {/* M20 step 3 (decisions.md 2026-08-03): a ceiling, not a mode switch —
+            "Curl" means "curl if this machine and this capture can", and the
+            reduced-motion/low-fps/failed-capture ladder still runs underneath
+            both choices. */}
+        <Choice<PageTransition>
+          label="Page turn"
+          value={form.pageTransition}
+          options={[
+            { value: "curl", label: "Curl" },
+            { value: "slide", label: "Slide" },
+          ]}
+          onChange={(v) => update("pageTransition", v)}
+        />
       </div>
-      <div className={styles.field}>
-        <label className={styles.label}>Page layout</label>
-        <div className={styles.providerToggle} role="group" aria-label="Page layout">
-          {(
-            [
-              { value: "single", label: "Single page" },
-              { value: "auto", label: "Two-page spread (wide windows)" },
-            ] satisfies { value: SpreadMode; label: string }[]
-          ).map((option) => (
-            <Button
-              key={option.value}
-              variant="outline"
-              size="sm"
-              className={styles.providerButton}
-              pressed={form.spreadMode === option.value}
-              onClick={() => update("spreadMode", option.value)}
-            >
-              {option.label}
-            </Button>
-          ))}
-        </div>
-      </div>
-      {/* M20 step 3 (decisions.md 2026-08-03): a ceiling, not a mode switch —
-          "Curl" means "curl if this machine and this capture can", and the
-          reduced-motion/low-fps/failed-capture ladder still runs underneath
-          both choices. */}
-      <div className={styles.field}>
-        <label className={styles.label}>Page turn</label>
-        <div className={styles.providerToggle} role="group" aria-label="Page turn">
-          {(
-            [
-              { value: "curl", label: "Curl" },
-              { value: "slide", label: "Slide" },
-            ] satisfies { value: PageTransition; label: string }[]
-          ).map((option) => (
-            <Button
-              key={option.value}
-              variant="outline"
-              size="sm"
-              className={styles.providerButton}
-              pressed={form.pageTransition === option.value}
-              onClick={() => update("pageTransition", option.value)}
-            >
-              {option.label}
-            </Button>
-          ))}
-        </div>
+      <div className={styles.pair}>
+        <Choice<ReaderMargin>
+          label="Page margins"
+          value={form.readerMargin}
+          options={[
+            { value: "narrow", label: "Narrow" },
+            { value: "normal", label: "Normal" },
+            { value: "wide", label: "Wide" },
+            { value: "generous", label: "Generous" },
+          ]}
+          onChange={(v) => update("readerMargin", v)}
+        />
+        <Choice<PageNumberMode>
+          label="Page numbers"
+          value={form.pageNumberMode}
+          options={[
+            { value: "off", label: "Off" },
+            { value: "chapter", label: "Chapter" },
+            { value: "book", label: "Book-wide" },
+          ]}
+          onChange={(v) => update("pageNumberMode", v)}
+        />
       </div>
       <div className={styles.field}>
         <span className={styles.label} id="reader-font-scale-label">
@@ -144,54 +142,6 @@ export function ReadingTab({ form, update }: ReadingTabProps) {
           <p className={styles.hint}>Pinch the page in the reader to resize text live.</p>
         )}
       </div>
-      <div className={styles.field}>
-        <label className={styles.label}>Page numbers</label>
-        <div className={styles.providerToggle} role="group" aria-label="Page numbers">
-          {(
-            [
-              { value: "off", label: "Off" },
-              { value: "chapter", label: "Chapter" },
-              { value: "book", label: "Book-wide" },
-            ] satisfies { value: PageNumberMode; label: string }[]
-          ).map((option) => (
-            <Button
-              key={option.value}
-              variant="outline"
-              size="sm"
-              className={styles.providerButton}
-              pressed={form.pageNumberMode === option.value}
-              onClick={() => update("pageNumberMode", option.value)}
-            >
-              {option.label}
-            </Button>
-          ))}
-        </div>
-      </div>
-
-      {/* M30 A: labels are a setting, the four hues are not (settled
-          decision 16) — renaming here never migrates a stored highlight's
-          `kind`. Four text fields, so this joins Reading rather than
-          earning its own tab. */}
-      <h2 className={styles.sectionTitle}>Highlights</h2>
-      <p className={styles.hint}>
-        Names for the four highlight colors — clear a field to go back to its default.
-      </p>
-      {HIGHLIGHT_KINDS.map((kind) => (
-        <div className={styles.field} key={kind}>
-          <label className={styles.label} htmlFor={`kind-label-${kind}`}>
-            <span className={styles.kindLabelDot} style={{ background: `var(--kind-${kind})` }} aria-hidden="true" />
-            {kind[0].toUpperCase()}{kind.slice(1)}
-          </label>
-          <input
-            id={`kind-label-${kind}`}
-            className={styles.input}
-            type="text"
-            value={form[KIND_LABEL_FIELD[kind]]}
-            placeholder={DEFAULT_KIND_LABELS[kind]}
-            onChange={(e) => update(KIND_LABEL_FIELD[kind], e.target.value)}
-          />
-        </div>
-      ))}
     </>
   );
 }

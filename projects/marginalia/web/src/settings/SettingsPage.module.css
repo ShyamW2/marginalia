@@ -1,15 +1,19 @@
 .page {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 3rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 1.75rem 1.75rem 0;
 }
 
 /* M19 binder shell: dividers down the side, a page area that turns between
  * them (docs/decisions.md 2026-07-29 later / TASKS.md M19). */
 .binder {
   display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
   gap: 1.75rem;
-  align-items: flex-start;
+  align-items: stretch;
 }
 
 .dividers {
@@ -19,6 +23,8 @@
   flex: 0 0 9rem;
   border-right: 1px solid var(--color-border);
   padding-right: 0.75rem;
+  padding-bottom: 1.5rem;
+  overflow-y: auto;
 }
 
 .divider {
@@ -56,9 +62,52 @@
   background: var(--color-accent);
 }
 
+/* M61: the one thing that scrolls, so the dividers beside it stay visible
+   at the bottom of the longest tab. */
 .pageArea {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.15rem 0.35rem 0 0.15rem;
+}
+
+/* M61 "a denser layout": two related controls share a row when both fit,
+   and stack when the sheet is narrower than two of them. */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  column-gap: 1.75rem;
+  align-items: start;
+}
+
+.pairRoles {
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+}
+
+.pairRoles > div {
+  margin-bottom: 0;
+  border-bottom: none;
+}
+
+/* A role whose profile editor is open needs the whole row for it. */
+.pairRoles > [data-editing="true"] {
+  grid-column: 1 / -1;
+}
+
+.applyStatus {
+  min-height: 1.5rem;
+  margin: 0;
+  padding: 0.35rem 0 1rem;
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.fieldNote {
+  margin: 0.3rem 0 0;
+  font-size: 0.78rem;
+  color: var(--color-text-muted);
 }
 
 .panel {
@@ -77,12 +126,12 @@
 
 .hint {
   color: var(--color-text-muted);
-  margin-bottom: 2rem;
+  margin-bottom: 1.25rem;
   line-height: 1.5;
 }
 
 .field {
-  margin-bottom: 1.25rem;
+  margin-bottom: 1.1rem;
 }
 
 .label {
@@ -177,4 +226,100 @@
   font-size: 0.9rem;
   color: var(--color-text);
   cursor: pointer;
+}
+
+/* M61: the four highlight kinds as squircle tiles, each in its own hue. The
+   hue is fixed (decision 16), so a tile only ever offers a rename. */
+.kindTiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: 0.9rem;
+  margin-bottom: 1.25rem;
+}
+
+.kindTileCell {
+  display: flex;
+}
+
+.kindTile {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  aspect-ratio: 1 / 0.82;
+  padding: 0.85rem 0.9rem;
+  border: 1.5px solid color-mix(in srgb, var(--tile-kind) 55%, var(--color-border));
+  border-radius: 28%;
+  background:
+    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--tile-kind) 34%, transparent), transparent 70%),
+    color-mix(in srgb, var(--tile-kind) 16%, var(--color-bg-raised));
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+  transition:
+    transform var(--duration-standard) var(--ease-standard),
+    box-shadow var(--duration-standard) var(--ease-standard);
+}
+
+@supports (corner-shape: squircle) {
+  .kindTile {
+    border-radius: 34%;
+    corner-shape: squircle;
+  }
+}
+
+.kindTile:hover {
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--tile-kind) 28%, transparent);
+}
+
+.kindTile:active {
+  transform: scale(0.98);
+}
+
+.kindTile:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.kindTileSwatch {
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  background: var(--tile-kind);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, black 12%, transparent);
+}
+
+.kindTileLabel {
+  font-family: var(--font-serif);
+  font-size: 1rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.kindTileEditing {
+  cursor: text;
+  justify-content: flex-end;
+}
+
+.kindTileInput {
+  width: 100%;
+  padding: 0.35rem 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--tile-kind) 60%, var(--color-border));
+  border-radius: 8px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-serif);
+  font-size: 1rem;
+}
+
+.kindTileInput:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tile-kind) 35%, transparent);
 }

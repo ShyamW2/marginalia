@@ -4322,14 +4322,22 @@ book half-closed, and moving it back up reopens the book._
 
 ### M60 — Publish: progress you can see, and more to publish
 
-- [ ] **The tasks tray shows what happened.** A publish row in `jobs/TasksTray.tsx` shows:
+- [x] **The tasks tray shows what happened.** A publish row in `jobs/TasksTray.tsx` shows:
       - its stage (extracting concepts, then writing notes)
       - a count of notes written so far, out of the total
       - on failure, the `detail` the routes already return (added in M54), shown until the
         row is dismissed
 
       Every other job that fails shows its reason the same way.
-- [ ] **Choose what to publish.** A publish sheet sets what goes to the vault, remembered per
+      _Built 2026-12-15. Publish is now a registry job (`kind: "publish"`), so it has a tray row
+      and a toast like a digest. Progress reads "Extracting concepts · 2 of 7", then "Writing
+      notes · 5 of 7". A finished job carries a `summary`. Every failure goes through core's
+      `jobFailureReason`, so a provider error reads as a sentence, followed by the provider's
+      own words. A finished row has × and stays until dismissed; the dismissal is remembered in
+      localStorage. Found live: `registerStarted`'s stub overwrote a job the stream had already
+      finished, so a fast publish read "Working…" for up to 15s. The stub now never replaces a
+      known job. Device check: runbook M60 step 1._
+- [x] **Choose what to publish.** A publish sheet sets what goes to the vault, remembered per
       book:
       - annotations (what publishes today)
       - **quotes**, optionally only some highlight kinds (publishing "by colour" means by kind
@@ -4340,6 +4348,14 @@ book half-closed, and moving it back up reopens the book._
       Each one is a deterministic projection the compiler writes from stored rows (decisions 2
       and 6). Raw thread transcripts are still never published (decision 7). Write the shapes
       of the quote and digest notes into SPEC.md before writing code.
+      _Built 2026-12-15. The shapes went into SPEC "What to publish" first: `Quotes.md`, `Digest.md`
+      plus `Chapters/NN - <label>.md`, and `Themes.md`, all under the book's Readings folder, with
+      `_Book.md` linking them under "Also published". One sheet (`library/PublishSheet.tsx`)
+      serves all five Publish controls. Its choice is stored as it's made, on
+      `resource_ai_settings.publish_options` (migration 46). Four calls this entry left open were
+      made in decisions.md 2026-12-15, for review: the projections take the spoiler mask; a note
+      edited in the vault is skipped, not overwritten (`vault_projections` ledger); the reader's
+      own note isn't published; and a book with no choice still publishes annotations only._
 
 _Acceptance:_
 - _Publish a digested book with each option on its own and with all of them, and diff the
@@ -4349,16 +4365,32 @@ _Acceptance:_
 
 ### M61 — Settings, laid out for the iPad (and the Mac)
 
-- [ ] On the iPad the sheet is wider and laid out for landscape first. The sidebar stays in
+- [x] On the iPad the sheet is wider and laid out for landscape first. The sidebar stays in
       place while a tab's content scrolls.
-- [ ] **No Save button.** Every control applies when it changes; a text field applies on blur
+      _Built 2026-12-15. The sheet is 60rem wide (960px; the whole width less 3rem on a narrower
+      screen) and never scrolls itself. Only the page area beside the dividers does._
+- [x] **No Save button.** Every control applies when it changes; a text field applies on blur
       or after a debounce. The Reading tab previews live in the open book. ⚠️ *The exception:*
       a provider's key or endpoint is validated before it applies, and the field says so.
-- [ ] **Highlight kinds become four squircle tiles** in each kind's colour. A long-press (touch)
+      _Built 2026-12-15. `update` PUTs each change at once, serialised; the vault path waits for a
+      600ms pause or for its blur. A quiet "Saved" line replaces the bar. The book re-lays out
+      behind the sheet (measured: iframe 674 → 562 → 706px wide across Normal → Generous →
+      Narrow), and on Reading and Highlights the backdrop clears so that can be seen. Provider
+      profiles: "Check & save" runs the test call first. A failure keeps the old profile and
+      offers "Save anyway", for a local server that isn't up yet._
+- [x] **Highlight kinds become four squircle tiles** in each kind's colour. A long-press (touch)
       or a double-click opens the rename. Per decision 16 the label can be renamed and the hue
       can't, so a tile never offers a colour picker.
-- [ ] **A denser layout.** The query and digest model selects sit side by side. Any two related
+      _Built 2026-12-15 as a Highlights divider of its own, since the acceptance names one.
+      Enter/F2 also renames, so the keyboard isn't left out. Escape cancels the rename without
+      closing the sheet. Long-press is device-only: Playwright's WebKit can't hold a touch.
+      Runbook M61 step 2._
+- [x] **A denser layout.** The query and digest model selects sit side by side. Any two related
       controls go on one row when both fit at the sheet's width.
+      _Built 2026-12-15. Pairs: layout | page turn, margins | page numbers, cursor | ink trail, and
+      query | digest. A role whose profile editor is open takes the whole row. The CLI accounts
+      block moved below the roles: it's once per machine, and it was pushing both selects below
+      the fold._
 
 _Acceptance:_
 - _Every setting takes effect without a Save._

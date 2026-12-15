@@ -8,14 +8,29 @@
   padding: 1.5rem;
   background: color-mix(in srgb, var(--color-bg) 55%, transparent);
   backdrop-filter: blur(3px);
+  transition:
+    background var(--duration-standard) var(--ease-standard),
+    backdrop-filter var(--duration-standard) var(--ease-standard);
 }
 
+/* M61: Reading and Highlights apply to the open book as they change, so the
+   book behind stays sharp enough to see it happen. */
+.backdrop[data-preview="true"] {
+  background: color-mix(in srgb, var(--color-bg) 18%, transparent);
+  backdrop-filter: none;
+}
+
+/* M61: landscape first — wide enough on an 11" iPad (1194×834) and a Mac
+   window for the Reading pairs to sit side by side. The panel itself never
+   scrolls: SettingsPage's page area does, so the dividers stay in place. */
 .panel {
   position: relative;
+  display: flex;
+  flex-direction: column;
   width: 100%;
-  max-width: 640px;
-  max-height: calc(100vh - 3rem);
-  overflow-y: auto;
+  max-width: 60rem;
+  max-height: calc(100dvh - 3rem);
+  overflow: hidden;
   background: var(--color-bg);
   border: 1px solid var(--color-border);
   border-radius: 14px;

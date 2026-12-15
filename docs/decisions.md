@@ -6617,3 +6617,58 @@ and surface copies are hidden, never unmounted, by a synchronous listener. This 
 decision 14's "object permanence is a property of the handoff" made literal: one state change,
 in the frame that draws. `useDepartedBook` (the React subscription) is gone, because a React
 re-render cannot be tied to a frame.
+
+## 2026-12-15 — M60/M61: publish is a job with a per-book choice; Settings applies as it changes
+
+Made in the implementation session that built them, run on the operator's request alongside
+M58/M59 so all four reach the iPad together. Each one is marked for review in the M58–M61 run.
+
+**Publish is a registry job.** The tray could not show a publish because it was a synchronous
+POST. It is now `kind: "publish"` in the job registry, with the same toast, tray row and cancel
+as a digest. The checks a reader can fix before anything runs still answer the click directly:
+no vault, and no provider when annotations are on and nothing else is. A finished job carries a
+`summary`, the line the toast used to show. A failed one carries a sentence, not a code: the
+registry runs every failure through `jobFailureReason`, so a digest's rate limit reads the same
+way a publish's does. A finished row stays in the tray until it is dismissed. The dismissal is
+local to the browser and never touches the job.
+
+**Quotes, the digest and the thematic layer are deterministic projections.** No model call and no
+clock, so the same rows give the same bytes. A note is written only when its bytes change, so
+publishing twice changes nothing, mtimes included. The shapes are in SPEC "What to publish". Four
+choices were made there that the TASKS entry left open:
+- *The projections take the spoiler mask* (decision 8a). The vault is somewhere the reader reads,
+  and a chapter note for chapter 40 is the spoiler the mask exists to stop. Lookahead on publishes
+  everything.
+- *A file edited in the vault is left alone and counted, not overwritten.* SPEC already said
+  "only rewrite files we created". A projection is ours only while its bytes still hash to what
+  we last wrote, so the first edit makes it the reader's. The alternative, the digest-markdown
+  rule of "hand-edits are overwritten", fits a cache under `data/` and not a vault the reader
+  owns.
+- *The reader's own `note` is not in Quotes.md.* HighlightSchema says it is "never distilled into
+  the vault". A deterministic projection isn't a distillation, so this is the cautious reading,
+  and the easiest one to reverse.
+- *Annotations stay the default and the only LLM step.* A book with no choice stored publishes
+  exactly what it did before M60. A book publishing only quotes or its digest needs no provider.
+
+**Publish opens a sheet.** Every Publish control (desk card, list, shelf, reader strip and
+cluster) opens one app-level sheet. The choice is saved as it's made, and the sheet's Publish
+starts the job. It is one more click than before. The alternative, publishing the remembered
+choice straight away with the sheet reachable some other way, needs a second control next to
+each of five Publish buttons.
+
+**Settings has no Save.** Every control applies when it changes. A text field applies after a
+600ms pause or on blur. PUTs are serialised so two quick changes can't land out of order, and the
+reply is never written back into the form. The open book already re-reads its settings on
+`settingsBus`, so the Reading tab previews live. While Reading or Highlights is open the backdrop
+is cleared so the preview can be seen.
+
+**The exception, as TASKS says: a provider profile is checked before it applies.** "Save" became
+"Check & save" (or "Check & create"), which runs the existing test call first. A failed check
+keeps the old profile, shows the provider's reason and offers **Save anyway**. That button is
+there for a local server that isn't running yet, which is a real setup order. Changing a field
+clears the last check's result.
+
+**Highlights became its own divider.** The acceptance names a Highlights tab. The four kinds are
+squircle tiles in their own hues. A tile renames on double-click, long-press (500ms, cancelled by
+10px of movement) or Enter/F2, and Escape cancels without closing the sheet. There is no colour
+control anywhere (decision 16).

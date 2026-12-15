@@ -11790,3 +11790,49 @@ numbers (0.65 px/ms, 4.4%, an 80ms window, a 45ms hold). **When M57 merges:** re
 `decideDepartureRelease` with `decideTurnRelease({ direction: "next", progress, commitAt:
 DEPARTURE_COMMIT_AT, velocityX: -velocityY })` and `releaseVelocityY` / `pushVerticalSample` with
 M57's helpers on y. If M57's numbers move again before then, these don't follow by themselves.
+
+## M60 + M61 — publish you can see, and Settings without Save — 2026-12-15
+
+Built on `m58-m59-surfaces` at the operator's request, so M58–M61 go to the iPad as one run.
+Driven against the same scratch stack as M58 + M59 (`MARGINALIA_DATA_DIR` in the scratchpad, API
+on 5195, Vite on 5193 through a throwaway config kept outside the repo), with Alice, four seeded
+highlights (one of them thematic-origin), two chapter digests and a book digest. Tools:
+Playwright 1.61, Chromium and WebKit, 1194×834. Nothing here ran in the installed app.
+
+**Publish, end to end.** Quotes (three kinds) + Digest gave `Quotes.md`, `Digest.md`, two chapter
+notes and `_Book.md`, with no provider configured. The thematic-origin highlight and the unticked
+kind were absent. Publishing again: the toast read "Already up to date", and `Quotes.md`'s mtime
+was unchanged. After a line was appended to `Digest.md` in the vault and a kind was added: "1
+note, 1 note was edited in the vault and left alone", with the edit intact. With the vault path
+set to a file, the job failed, and both the toast and the tray showed `ENOTDIR: not a directory,
+mkdir '…/Readings/Alice's Adventures in Wonderland'` until it was dismissed. core's
+`projections.test.ts` diffs the whole vault for each option alone and for all of them together,
+and checks that the second publish leaves every byte and mtime unchanged.
+
+**Found live: a fast job's toast read "Working…".** `registerStarted` put a "running" stub into
+the jobs map after the POST returned. A publish with nothing to distill finishes before then, so
+the stub overwrote the finished job the SSE stream had already delivered, and the row stayed
+"Working…" until the 15s poll. The stub is now written only for a job the map doesn't have. This
+existed for every job kind; only publish was fast enough to show it.
+
+**Found live: the Scene3D shader warm-up threw.** M59's idle-time `gl.compile` threw `Cannot read
+properties of undefined (reading 'transparent')` on the Desk ~2s after load, in both browsers.
+three's `compile` walks *every* mesh (`traverse`, not `traverseVisible`), and one mesh's material
+array is **sparse**. That's the reason the first guard (`some(m => !m)`) didn't catch it: `some`
+skips holes. A throw inside `compile` also leaves a render state pushed on three's internal stack.
+The warm-up now hands `compile` hole-free arrays, built by index, and puts the originals back. Not
+established: which mesh has the hole. A book's per-face materials before its cover loads is the
+likely one.
+
+**Not fixed, pre-existing: a slab under the open tasks tray on the Desk.** With the tray open, a
+plain beige rectangle as wide as the popover is drawn from its bottom edge down to ~y 760. It
+isn't in the DOM (`elementsFromPoint` there finds only the tray's scrim and the desk), and HEAD's
+tray draws it too, so it's the WebGL desk compositing with the scrolling popover. Seen in
+headless Chromium only. Worth a look on the iPad.
+
+**Settings at 1194×834.** Page-area scroll height ÷ visible height, Chromium: Reading 317/317,
+Highlights 317/317, Scan, Audio and Desk fit, Usage 623/623, LLM 1048/703 and Appearance 825/703
+scroll. After scrolling Appearance to its bottom the dividers are still at y 106–809. WebKit
+matches; its first reading of Reading was 808/317 during the fly-in and 317/317 from 0.8s on.
+Live preview: with Settings open over Alice, Normal → Generous → Narrow resized the book's iframe
+674 → 562 → 706px, and the stored value followed each click.

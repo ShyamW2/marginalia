@@ -428,6 +428,7 @@ function ProviderFields({ draft, onChange, idPrefix }: ProviderFieldsProps) {
               }}
               onChange={(e) => set("anthropicApiKey", e.target.value)}
             />
+            <p className={styles.hint}>Checked with the provider before it's used.</p>
           </div>
         </>
       )}
@@ -448,7 +449,7 @@ function ProviderFields({ draft, onChange, idPrefix }: ProviderFieldsProps) {
             />
             <p className={styles.hint}>
               Set by the provider tile above — edit directly for anything without one (GLM,
-              Kimi, a self-hosted proxy, ...).
+              Kimi, a self-hosted proxy, ...). Checked with the provider before it's used.
             </p>
           </div>
           <div className={styles.field}>
@@ -479,6 +480,7 @@ function ProviderFields({ draft, onChange, idPrefix }: ProviderFieldsProps) {
               }}
               onChange={(e) => set("openaiApiKey", e.target.value)}
             />
+            <p className={styles.hint}>Checked with the provider before it's used.</p>
           </div>
           <div className={styles.field}>
             <span className={styles.label} id={`${idPrefix}-context-tokens-label`}>
@@ -565,10 +567,25 @@ export function ProviderPicker({ role, variant, onNavigateToSettings, hideLabel 
     setEditing(true);
   }
 
-  async function handleSaveDraft() {
-    if (!draft) return;
+  // M61: Settings has no Save, except here. A key or endpoint is checked
+  // with the provider before it applies, because a wrong one only shows up
+  // later as a failed answer in the middle of reading. A failed check keeps
+  // the draft and says why; "Save anyway" is for a local server that isn't
+  // running yet.
+  async function handleSaveDraft(skipCheck = false) {
+    if (!draft || draftForProfileId.current === null) return;
     setSaving(true);
     try {
+      if (!skipCheck) {
+        setTestState({ status: "testing" });
+        const id = draftForProfileId.current === "new" ? "new" : draftForProfileId.current;
+        const result = await testProviderProfile(id, draft);
+        if (!result.ok) {
+          setTestState({ status: "error", message: result.error ?? "Connection failed." });
+          return;
+        }
+        setTestState({ status: "ok" });
+      }
       if (draftForProfileId.current === "new") {
         const created = await createProviderProfile(draft as CreateProviderProfileBody);
         if (created) {
@@ -591,16 +608,6 @@ export function ProviderPicker({ role, variant, onNavigateToSettings, hideLabel 
     await deleteProviderProfile(assignment.profile.id);
     emitProviderRolesSaved();
     setEditing(false);
-  }
-
-  async function handleTest() {
-    if (!draft || draftForProfileId.current === null) return;
-    setTestState({ status: "testing" });
-    const id = draftForProfileId.current === "new" ? "new" : draftForProfileId.current;
-    const result = await testProviderProfile(id, draft);
-    setTestState(
-      result.ok ? { status: "ok" } : { status: "error", message: result.error ?? "Connection failed." },
-    );
   }
 
   if (loading) return null;
@@ -643,7 +650,7 @@ export function ProviderPicker({ role, variant, onNavigateToSettings, hideLabel 
   }
 
   return (
-    <div className={styles.rolePanel}>
+    <div className={styles.rolePanel} data-editing={editing ? "true" : undefined}>
       <h3 className={styles.roleTitle}>{copy.label}</h3>
       <p className={styles.hint}>{copy.hint}</p>
 
@@ -707,19 +714,29 @@ export function ProviderPicker({ role, variant, onNavigateToSettings, hideLabel 
 
       {editing && draft && (
         <div className={styles.editor}>
-          <ProviderFields draft={draft} onChange={setDraft} idPrefix={`${role}-${draftForProfileId.current}`} />
+          <ProviderFields
+            draft={draft}
+            onChange={(next) => {
+              setDraft(next);
+              // A changed field is unchecked again.
+              setTestState({ status: "idle" });
+            }}
+            idPrefix={`${role}-${draftForProfileId.current}`} />
           <div className={styles.actions}>
-            <Button variant="solid" size="sm" onClick={handleSaveDraft} disabled={saving}>
-              {saving ? "Saving…" : draftForProfileId.current === "new" ? "Create & use" : "Save"}
+            <Button variant="solid" size="sm" onClick={() => void handleSaveDraft()} disabled={saving}>
+              {testState.status === "testing"
+                ? "Checking…"
+                : saving
+                  ? "Saving…"
+                  : draftForProfileId.current === "new"
+                    ? "Check & create"
+                    : "Check & save"}
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleTest}
-              disabled={testState.status === "testing"}
-            >
-              {testState.status === "testing" ? "Testing…" : "Test connection"}
-            </Button>
+            {testState.status === "error" && !saving && (
+              <Button variant="ghost" size="sm" onClick={() => void handleSaveDraft(true)}>
+                Save anyway
+              </Button>
+            )}
             {draftForProfileId.current !== "new" && (
               <Button variant="danger" size="sm" onClick={handleDelete}>
                 Delete profile

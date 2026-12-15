@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
-import { SettingsPage } from "./SettingsPage.js";
+import { PREVIEW_TABS, SettingsPage, type TabId } from "./SettingsPage.js";
 import { IconButton } from "../controls/IconButton.js";
 import { FlyPanel } from "../controls/FlyPanel.js";
 import { readPendingOverlayOrigin, type OverlayOrigin } from "../controls/overlayOrigin.js";
@@ -28,11 +28,15 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
   // which FlyPanel renders as a plain crossfade.
   const [origin] = useState<OverlayOrigin | null>(() => readPendingOverlayOrigin());
 
+  const [tab, setTab] = useState<TabId | null>(null);
+
   useDialogA11y(panelRef, onClose);
 
   return (
     <motion.div
       className={styles.backdrop}
+      // M61: on a tab that previews live, the book behind stays readable.
+      data-preview={tab !== null && PREVIEW_TABS.has(tab) ? "true" : undefined}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -54,7 +58,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
           onClick={(event) => event.stopPropagation()}
         >
           <IconButton icon="×" label="Close settings" className={styles.closeButton} onClick={onClose} />
-          <SettingsPage titleId="settings-modal-title" />
+          <SettingsPage titleId="settings-modal-title" onTabChange={setTab} />
         </FlyPanel>
       </LayoutGroup>
     </motion.div>

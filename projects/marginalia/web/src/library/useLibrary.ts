@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import type { ResourceSummary } from "@marginalia/shared";
-import { formatPublishSummary, runPublish } from "./publish.js";
+import { usePublishSheet } from "./PublishSheet.js";
 import { useJobs } from "../jobs/JobsContext.js";
 import { receiveExternalImports } from "./externalImports.js";
 
@@ -39,7 +39,9 @@ export function useLibrary() {
   const [resources, setResources] = useState<ResourceSummary[]>([]);
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
-  const [publishingId, setPublishingId] = useState<string | null>(null);
+  // M60: Publish opens the sheet; whether a book is publishing is the job
+  // registry's to say.
+  const { openPublishSheet, isPublishing } = usePublishSheet();
   const [toast, setToast] = useState<{ message: string; tone: "success" | "error" } | null>(null);
   const dragDepth = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -160,16 +162,11 @@ export function useLibrary() {
     setUploads((prev) => prev.filter((u) => u.id !== id));
   }
 
-  async function handlePublish(resourceId: string) {
-    setPublishingId(resourceId);
-    const outcome = await runPublish(resourceId);
-    setPublishingId(null);
-    setToast(
-      outcome.ok
-        ? { message: formatPublishSummary(outcome.result), tone: "success" }
-        : { message: outcome.message, tone: "error" },
-    );
+  function handlePublish(resourceId: string) {
+    const resource = resources.find((r) => r.id === resourceId);
+    openPublishSheet({ id: resourceId, title: resource?.title ?? "This book" });
   }
+  const publishingId = resources.find((r) => isPublishing(r.id))?.id ?? null;
 
   /** M42: irreversible — callers gate this behind `DeleteConfirmDialog`,
    * never call it directly off a click. Removes the resource optimistically

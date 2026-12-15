@@ -1,4 +1,5 @@
 import type { Job, JobKind, JobProgress, JobStatus } from "@marginalia/shared";
+import { jobFailureReason } from "./failureReason.js";
 
 /**
  * The job registry (M20.6, decisions.md 2026-07-30 "Background work is a job
@@ -20,8 +21,10 @@ export type ProgressReporter = (progress: { current: number; total: number; mess
 /** What a job actually does — given its own AbortSignal (wired to
  * `cancelJob`) and a reporter to call as it makes progress. Rejecting after
  * the signal was aborted is treated as a clean cancellation, not a failure;
- * rejecting for any other reason marks the job failed. */
-export type JobRunner = (signal: AbortSignal, reportProgress: ProgressReporter) => Promise<void>;
+ * rejecting for any other reason marks the job failed, with the error's
+ * message as the reason the tray shows (M60: a sentence, not a code).
+ * Resolving with a string sets the finished job's `summary` (M60). */
+export type JobRunner = (signal: AbortSignal, reportProgress: ProgressReporter) => Promise<void | string>;
 
 interface InternalJob {
   public: Job;
@@ -83,6 +86,7 @@ export function startJob(
       status: "running",
       progress: { current: 0, total: 0, message: null },
       error: null,
+      summary: null,
       startedAt: new Date().toISOString(),
       finishedAt: null,
     },
@@ -101,22 +105,23 @@ export function startJob(
   };
 
   run(controller.signal, reportProgress)
-    .then(() => {
-      finish(job, controller.signal.aborted ? "cancelled" : "completed", null);
+    .then((summary) => {
+      finish(job, controller.signal.aborted ? "cancelled" : "completed", null, typeof summary === "string" ? summary : null);
     })
     .catch((err) => {
       const status: JobStatus = controller.signal.aborted ? "cancelled" : "failed";
-      finish(job, status, status === "failed" ? (err instanceof Error ? err.message : String(err)) : null);
+      finish(job, status, status === "failed" ? jobFailureReason(err) : null);
     });
 
   return job.public;
 }
 
-function finish(job: InternalJob, status: JobStatus, error: string | null): void {
+function finish(job: InternalJob, status: JobStatus, error: string | null, summary: string | null = null): void {
   job.public = {
     ...job.public,
     status,
     error,
+    summary,
     finishedAt: new Date().toISOString(),
   };
   emit(job);

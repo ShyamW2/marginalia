@@ -1089,4 +1089,26 @@ export const MIGRATIONS: Migration[] = [
       database.exec(`ALTER TABLE provider_profiles ADD COLUMN chatgpt_model TEXT NOT NULL DEFAULT '';`);
     },
   },
+  {
+    // M60 (SPEC "What to publish"): what a book publishes is remembered per
+    // book, on the same per-book row the lookahead and thematic-quote
+    // toggles live on. Empty string means "no choice yet", read as the
+    // defaults, so the defaults can change without a data migration. The
+    // ledger is the projections' own: `publishes` is keyed by thread and
+    // can't hold a note that has none.
+    version: 46,
+    run: (database) => {
+      database.exec(`
+        ALTER TABLE resource_ai_settings ADD COLUMN publish_options TEXT NOT NULL DEFAULT '';
+        CREATE TABLE vault_projections (
+          resource_id   TEXT NOT NULL REFERENCES resources(id),
+          note_path     TEXT NOT NULL,
+          projection    TEXT NOT NULL,
+          content_hash  TEXT NOT NULL,
+          published_at  TEXT NOT NULL,
+          PRIMARY KEY (resource_id, note_path)
+        );
+      `);
+    },
+  },
 ];

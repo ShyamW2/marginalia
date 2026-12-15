@@ -7,34 +7,12 @@ import { KeyCapAnchor } from "../shortcuts/KeyCap.js";
 import { SHORTCUT_KEYS } from "../shortcuts/keys.js";
 import { useShortcuts } from "../shortcuts/useShortcuts.js";
 import { useJobs } from "./JobsContext.js";
+import { JOB_KIND_LABEL as KIND_LABEL, jobStatusLine } from "./jobLabels.js";
 import styles from "./TasksTray.module.css";
-
-const KIND_LABEL: Record<Job["kind"], string> = {
-  digest: "Digest",
-  thematic: "Thematic reading",
-  "theme-tagging": "Theme tagging",
-  "theme-distillation": "Theme distillation",
-  "audio-render": "Rendering audio",
-  "cast-scan": "Casting",
-  "pdf-import": "Importing PDF",
-};
 
 function jobTitle(job: Job): string {
   const base = KIND_LABEL[job.kind];
   return job.resourceTitle ? `${base} — ${job.resourceTitle}` : base;
-}
-
-function statusLabel(job: Job): string {
-  switch (job.status) {
-    case "running":
-      return job.progress.message ?? (job.progress.total > 0 ? `${job.progress.current} of ${job.progress.total}` : "Working…");
-    case "completed":
-      return "Done";
-    case "cancelled":
-      return "Cancelled";
-    case "failed":
-      return job.error ? `Failed — ${job.error}` : "Failed";
-  }
 }
 
 const TIME_FORMAT = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -98,7 +76,7 @@ function JobRowDetail({ job }: { job: Job }) {
 }
 
 function JobRow({ job }: { job: Job }) {
-  const { cancellingIds, cancel } = useJobs();
+  const { cancellingIds, cancel, dismissJob } = useJobs();
   const percent = job.progress.total > 0 ? Math.round((job.progress.current / job.progress.total) * 100) : null;
   const cancelling = cancellingIds.has(job.id);
 
@@ -106,7 +84,7 @@ function JobRow({ job }: { job: Job }) {
     <div className={styles.row} tabIndex={0}>
       <div className={styles.rowHeader}>
         <span className={styles.rowTitle}>{jobTitle(job)}</span>
-        {job.status === "running" && (
+        {job.status === "running" ? (
           <button
             type="button"
             className={styles.cancelButton}
@@ -115,11 +93,27 @@ function JobRow({ job }: { job: Job }) {
           >
             {cancelling ? "Cancelling…" : "Cancel"}
           </button>
+        ) : (
+          // M60: a finished row stays until it's dismissed, so a failure's
+          // reason is still there when the reader comes back to read it.
+          <button
+            type="button"
+            className={styles.dismissButton}
+            aria-label={`Dismiss ${jobTitle(job)}`}
+            onClick={() => dismissJob(job.id)}
+          >
+            ×
+          </button>
         )}
       </div>
       <div className={styles.rowMeta} data-status={job.status}>
-        {statusLabel(job)}
+        {jobStatusLine(job)}
       </div>
+      {job.status === "failed" && job.error && (
+        <p className={styles.rowReason} role="alert">
+          {job.error}
+        </p>
+      )}
       {job.status === "running" && (
         <div className={styles.progressTrack} role="progressbar" aria-valuenow={percent ?? undefined} aria-valuemin={0} aria-valuemax={100}>
           <div

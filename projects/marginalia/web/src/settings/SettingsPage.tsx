@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLocation } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Settings, SettingsUpdate } from "@marginalia/shared";
@@ -11,20 +11,21 @@ import { AudioTab } from "./tabs/AudioTab.js";
 import { useHostCapabilities } from "../app/hostCapabilities.js";
 import { DeskTab } from "./tabs/DeskTab.js";
 import { AppearanceTab } from "./tabs/AppearanceTab.js";
-import { Button } from "../controls/Button.js";
+import { HighlightsTab } from "./tabs/HighlightsTab.js";
 import styles from "./SettingsPage.module.css";
 
 type FormState = Settings;
 
-export type TabId = "reading" | "llm" | "usage" | "scan" | "audio" | "desk" | "appearance";
+export type TabId = "reading" | "highlights" | "llm" | "usage" | "scan" | "audio" | "desk" | "appearance";
 
 /** The book/binder shell (TASKS.md M19: "tabbed dividers down the side").
- * Reading/Scan/Desk are still one shared Settings form + Save button, same
- * as before this milestone — only reorganized into dividers. LLM manages
- * its own provider profiles/roles (M19's other task) and Usage is a
- * read-only ledger view; neither needs the Save bar. */
+ * M61: there is no Save. Every control applies the moment it changes (a text
+ * field on blur or after a pause), through `update`; LLM manages its own
+ * provider profiles/roles and validates a key or endpoint before applying
+ * it, and Usage is a read-only ledger view. */
 const TABS: { id: TabId; label: string }[] = [
   { id: "reading", label: "Reading" },
+  { id: "highlights", label: "Highlights" },
   { id: "llm", label: "LLM" },
   { id: "usage", label: "Usage" },
   { id: "scan", label: "Scan" },
@@ -33,8 +34,18 @@ const TABS: { id: TabId; label: string }[] = [
   { id: "appearance", label: "Appearance" },
 ];
 
-const SAVES_VIA_FORM: ReadonlySet<TabId> = new Set(["reading", "scan", "desk", "audio"]);
+/** How long a text field waits after the last keystroke before applying. */
+export const TEXT_APPLY_DELAY_MS = 600;
 
+export type UpdateSetting = <K extends keyof Settings>(
+  key: K,
+  value: Settings[K],
+  /** "debounce": a text field mid-typing; applies after a pause, or on
+   * `flush` (its blur). Anything else applies now. */
+  mode?: "now" | "debounce",
+) => void;
+
+type ApplyState = { status: "idle" } | { status: "saved" } | { status: "error" };
 async function fetchSettings(): Promise<Settings | null> {
   try {
     const res = await fetch("/api/settings");
@@ -56,9 +67,15 @@ interface SettingsPageProps {
   /** Set when rendered inside SettingsModal so aria-labelledby can point at
    * the heading; undefined (no id) when there's no dialog wrapper needing one. */
   titleId?: string;
+  /** M61: tells the modal which divider is open, so it can clear its
+   * backdrop on the tabs whose changes preview in the book behind it. */
+  onTabChange?: (tab: TabId) => void;
 }
 
-export function SettingsPage({ titleId }: SettingsPageProps = {}) {
+/** The dividers whose changes show in the open book while Settings is up. */
+export const PREVIEW_TABS: ReadonlySet<TabId> = new Set(["reading", "highlights"]);
+
+export function SettingsPage({ titleId, onTabChange }: SettingsPageProps = {}) {
   const location = useLocation();
   const reducedMotion = Boolean(useReducedMotion());
   const requestedTab = (location.state as SettingsLocationState | null)?.settingsTab;
@@ -68,13 +85,64 @@ export function SettingsPage({ titleId }: SettingsPageProps = {}) {
   // No Audio divider on a host with no audio (IPAD.md §3.4).
   const host = useHostCapabilities();
   const tabs = TABS.filter((tab) => tab.id !== "audio" || host?.audio);
-  const [saving, setSaving] = useState(false);
-  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [applyState, setApplyState] = useState<ApplyState>({ status: "idle" });
   const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement>>>({});
+  // One PUT at a time, in order: two quick changes must not land out of
+  // order and leave the open book showing the older one.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const pending = useRef<Partial<Settings>>({});
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flush = useCallback(() => {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
+    const body: SettingsUpdate = pending.current;
+    pending.current = {};
+    if (Object.keys(body).length === 0) return;
+    queue.current = queue.current.then(async () => {
+      try {
+        const res = await fetch("/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+          setApplyState({ status: "error" });
+          return;
+        }
+        // The open book and the Scan listen for this and apply it live
+        // (settingsBus), which is the Reading tab's preview. The form keeps
+        // its own state: the reply is never written back over a field the
+        // reader may already be typing in again.
+        emitSettingsSaved((await res.json()) as Settings);
+        setApplyState({ status: "saved" });
+        if (savedTimer.current) clearTimeout(savedTimer.current);
+        savedTimer.current = setTimeout(() => setApplyState({ status: "idle" }), 1600);
+      } catch {
+        setApplyState({ status: "error" });
+      }
+    });
+  }, []);
+
+  // Closing Settings mid-typing still applies what was typed.
+  useEffect(
+    () => () => {
+      flush();
+      if (savedTimer.current) clearTimeout(savedTimer.current);
+    },
+    [flush],
+  );
 
   useEffect(() => {
     fetchSettings().then((s) => setForm(s));
   }, []);
+
+  useEffect(() => {
+    onTabChange?.(activeTab);
+  }, [activeTab, onTabChange]);
 
   // A click-through from the reader/scan pickers arrives with a fresh
   // `settingsTab` in location.state (react-router replaces state per
@@ -92,39 +160,16 @@ export function SettingsPage({ titleId }: SettingsPageProps = {}) {
     );
   }
 
-  function update<K extends keyof FormState>(key: K, value: FormState[K]) {
+  const update: UpdateSetting = (key, value, mode = "now") => {
     setForm((prev) => (prev ? { ...prev, [key]: value } : prev));
-    setSaveMessage(null);
-  }
-
-  async function handleSave() {
-    if (!form) return;
-    setSaving(true);
-    setSaveMessage(null);
-    try {
-      const body: SettingsUpdate = { ...form };
-      // M49 §B: owned by the Desk's bottom-edge handle, not by this form —
-      // echoing back the value read when Settings opened could undo a resize.
-      delete body.deskHeight;
-      const res = await fetch("/api/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (res.ok) {
-        const saved = (await res.json()) as Settings;
-        setForm(saved);
-        setSaveMessage("Saved.");
-        emitSettingsSaved(saved);
-      } else {
-        setSaveMessage("Couldn't save settings.");
-      }
-    } catch {
-      setSaveMessage("Couldn't reach the server.");
-    } finally {
-      setSaving(false);
+    pending.current = { ...pending.current, [key]: value };
+    if (mode === "debounce") {
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(flush, TEXT_APPLY_DELAY_MS);
+    } else {
+      flush();
     }
-  }
+  };
 
   function goToTab(id: TabId, focus: boolean) {
     setActiveTab(id);
@@ -205,28 +250,23 @@ export function SettingsPage({ titleId }: SettingsPageProps = {}) {
               style={{ transformPerspective: 800 }}
             >
               {activeTab === "reading" && <ReadingTab form={form} update={update} />}
+              {activeTab === "highlights" && <HighlightsTab form={form} update={update} />}
               {activeTab === "llm" && <LLMTab />}
               {activeTab === "usage" && <UsageDivider />}
               {activeTab === "scan" && <ScanTab form={form} update={update} />}
               {activeTab === "audio" && host?.audio && <AudioTab form={form} update={update} />}
-              {activeTab === "desk" && (
-                <DeskTab
-                  form={form}
-                  update={update}
-                />
-              )}
+              {activeTab === "desk" && <DeskTab form={form} update={update} onTextBlur={flush} />}
               {activeTab === "appearance" && <AppearanceTab />}
             </motion.div>
           </AnimatePresence>
 
-          {SAVES_VIA_FORM.has(activeTab) && (
-            <div className={styles.actions}>
-              <Button variant="solid" onClick={handleSave} disabled={saving}>
-                {saving ? "Saving…" : "Save"}
-              </Button>
-              {saveMessage && <span className={styles.statusText}>{saveMessage}</span>}
-            </div>
-          )}
+          {/* M61: no Save bar — a quiet line that says a change took. */}
+          <p className={styles.applyStatus} role="status" aria-live="polite">
+            {applyState.status === "saved" && "Saved"}
+            {applyState.status === "error" && (
+              <span className={styles.statusError}>Couldn't save that change. Is the server running?</span>
+            )}
+          </p>
         </div>
       </div>
     </div>

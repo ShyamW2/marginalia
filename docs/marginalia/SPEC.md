@@ -356,6 +356,156 @@ LLM proposes, code disposes — the model returns JSON; only our code touches fi
 6. All vault writes go through one `writeVaultFile(relPath, content)` helper that
    refuses paths escaping the vault root.
 
+### What to publish (M60)
+
+Publishing runs as a registry job (`kind: "publish"`). `POST /api/resources/:id/publish`
+answers `202 {jobId}` after the cheap checks (resource, vault path, and a provider only
+when annotations are on), and the job reports
+`progress = {current: notes so far, total: notes to consider, message: "<stage> · n of N"}`,
+stage `Extracting concepts` while threads are distilled, then `Writing notes`. A finished
+job carries `summary` (the line the toast used to show); a failed one carries `error`, a
+sentence a reader can act on, never a bare code.
+
+Per-book options, `GET`/`PUT /api/resources/:id/publish-options`, stored as JSON in
+`resource_ai_settings.publish_options` (empty string = defaults):
+
+```ts
+PublishOptions = {
+  annotations: boolean,        // default true — the thread notes above, the only LLM step
+  quotes: boolean,             // default false
+  quoteKinds: HighlightKind[], // default all four; by slot (decision 16), never by label
+  digest: boolean,             // default false — book note + one note per digested chapter
+  thematic: boolean,           // default false
+}
+```
+
+The three new projections are **pure functions of stored rows**: no model call, no
+wall-clock read, so the same rows give the same bytes. Each is written only when its bytes
+differ from the file on disk, so publishing twice changes nothing.
+
+**Spoilers.** The vault is somewhere the reader reads, so the projections take decision 8a's
+mask, `isChapterVisible(spineIndex, {bookmarkSpineIndex, noMask: lookahead})`. A masked
+chapter gets no chapter note and no section in `Themes.md`. The book-level part of the
+digest is the full book digest only when the mask is off or every digested chapter is
+visible. Otherwise it is the spoiler-safe snapshot, if its `upToSpineIndex` is at or before
+the bookmark, and nothing if not. Book-level themes follow the same rule. Quotes are the
+reader's own highlights, so they are not masked.
+
+**Ownership.** A projection file is ours only if `vault_projections` has a row for its path.
+If a file exists at that path with no row, or its bytes no longer hash to the row's
+`content_hash` (someone edited it in the vault), it is **left alone** and counted in
+`PublishResult.skipped`. The summary says so. We never delete a projection, including one
+whose option was later turned off.
+
+```sql
+CREATE TABLE vault_projections (
+  resource_id   TEXT NOT NULL REFERENCES resources(id),
+  note_path     TEXT NOT NULL,          -- vault-relative
+  projection    TEXT NOT NULL,          -- 'quotes' | 'digest-book' | 'digest-chapter' | 'thematic'
+  content_hash  TEXT NOT NULL,          -- sha256 of the bytes we last wrote
+  published_at  TEXT NOT NULL,
+  PRIMARY KEY (resource_id, note_path)
+);
+```
+
+The note shapes follow. `<Book>` is `sanitizeFilename(title)`, `<label>` is the section's
+own TOC title (`metadata.chapterTitles`), or `Section <n>` when it has none. It is never the
+digest's spoiler-gated `title`, which changes on a re-digest and would orphan the note. `NN` is the
+section's 1-based reading position, zero-padded to two digits (three past 99). A multi-line
+quote has every line prefixed with `> `.
+
+`Readings/<Book>/Quotes.md`: reader-origin highlights of the chosen kinds, in reading order
+(spine index, then `offset`, then `created_at`), grouped by chapter. The reader's own
+`note` is **not** included (HighlightSchema: "never distilled into the vault"), and neither
+are thematic-origin rows (M35 §C6).
+```md
+---
+book: "<title>"
+author: "<author>"
+kinds: ["rose", "honey"]
+---
+
+# Quotes
+
+## <label>
+
+> <exact>
+> — *<kind label>* ^q-<first 8 chars of highlight id>
+```
+
+`Readings/<Book>/Digest.md`: the book-level digest. `## Cast` appears only when the cast
+isn't empty, and `## Key claims` / `## Methods` only for a `document`-kind book.
+```md
+---
+book: "<title>"
+author: "<author>"
+---
+
+# Digest
+
+## Synopsis
+
+<synopsis>
+
+## Cast
+
+- **<name>** — <description>
+
+## Themes
+
+<theme>, <theme>
+
+## Chapters
+
+- [[Readings/<Book>/Chapters/NN - <label>|<label>]]
+```
+
+`Readings/<Book>/Chapters/NN - <label>.md`: one note per visible digested chapter.
+`## Contributions` / `## Findings` / `## Methods` / `## Limitations` appear only when that
+chapter has `documentFields`.
+```md
+---
+book: "<title>"
+chapter: "<label>"
+---
+
+# <label>
+
+<summary>
+
+*Characters: a, b · Themes: c, d*
+
+[[Readings/<Book>/Digest|Digest]]
+```
+
+`Readings/<Book>/Themes.md`: the thematic layer. `## Book themes` lists each distilled
+parent theme (M24.5) with the chapter themes under it. Then each visible chapter that has a
+thematic row gets its analysis and its themes, each with its evidence quotes.
+```md
+---
+book: "<title>"
+author: "<author>"
+---
+
+# Themes
+
+## Book themes
+
+- **<parent theme>** — <chapter theme>, <chapter theme>
+
+## <label>
+
+<analysis>
+
+### <theme name>
+
+> <evidence quote>
+```
+
+`_Book.md` gains a `## Also published` list, linking whichever of `Quotes`, `Digest` and
+`Themes` the ledger has a row for and that exist on disk. The list is omitted when there
+are none. Raw thread transcripts are still never published (decision 7).
+
 ## Web UI — structure & quality bar
 
 - **Routes:** `/` (library), `/read/:id` (reader), `/settings`.
