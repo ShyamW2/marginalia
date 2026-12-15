@@ -4157,15 +4157,20 @@ resolution.
       _Built 2026-12-14: `MAX_CAPTURE_SCALE = 2`. The consumers read the scale back from the
       bitmap (`cardCompositeRect`), so nothing else changed. The probe is iOS-only: the
       runbook's M57 run, step 3._
-- [ ] **Frame rate: measure before changing anything** (OPUS.md, "measure the layer you're
+- [x] **Frame rate: measure before changing anything** (OPUS.md, "measure the layer you're
       blaming"). On the iPad, record one curl and one slide in Web Inspector's Timelines. In
       NOTES.md, record where frames over 16.7 ms spend their time: script, React renders,
       layout or texture upload. Then fix the largest. *Hypotheses only:* allocation in
       `pageFold.ts`'s per-frame mesh update, and React state set on every pointer move.
-      _Not started: it needs the iPad and Web Inspector (runbook M57, step 5). One lead from
-      the desktop, unmeasured on the device: the first fold of a session compiles its shader
-      program, ~200 ms in software-rendered Chromium._
-- [ ] **A flick turns the page.** Today a turn commits only past a position
+      _Measured 2026-12-14 from the operator's iPad Timelines exports (NOTES "M57 — the first
+      iPad run"). **Mid-drag has no frame over budget in either mode**; the fold's per-frame
+      work is ~1 ms, and the allocation hypothesis is real but small (a 2–3 ms partial GC
+      every ~50 ms). Every over-budget curl frame is in the first ~320 ms of a grab, and the
+      largest cost there is the **back-of-sheet capture**, ~100+ ms of main thread at 2× just
+      as a flick moves. Fixed: the back is captured at 1.5× (`BACK_CAPTURE_MAX_SCALE`), and
+      the dev-only M31 debug encode is opt-in. Capture canvases are released instead of left
+      for GC; they measured ~55 MB per curl turn. Re-measure: runbook M57, step 5._
+- [x] **A flick turns the page.** Today a turn commits only past a position
       (`HINGE_COMMIT_AT = 0.271` for the curl, 0.35 for the slide). → Compute release
       velocity from the last ~80 ms of pointer samples. A release commits when it passes the
       position threshold **or** when it moves at ≥ 0.6 px/ms in the turn's direction with at
@@ -4182,6 +4187,20 @@ resolution.
       (`eventTime`). Dev builds log every release (`turn release: … v= progress= → commit`)
       for the tuning. Desktop: a fast 76 px flick commits and a slow one falls back in WebKit
       curl and slide and Chromium slide (NOTES "M57")._
+      _Tuned 2026-12-14 from the first iPad run (operator: "too sensitive"): **0.65 px/ms and
+      4.4%**, ~8–10% up from 0.6 and 4%. **A hold is not a flick**: a finger at rest (3 px)
+      for 45 ms before it lifts releases at v=0 and falls back like a slow drag
+      (`releaseHeld`). The tracking half of "a flick follows the finger" is the grab-time
+      cost in the frame-rate item above. Confirm both on the device: runbook M57, step 4._
+- [ ] **No black on a quick curl, no refresh on the slide** (first iPad run, 2026-12-14).
+      *Not root-caused.* The leading hypothesis for the black is a capture canvas allocated
+      over iOS's canvas-memory cap, which silently draws nothing. Measured: ~55 MB of
+      canvases per curl turn, held until a full GC. → Canvases are given back as soon as
+      they are done with (`releaseCanvas`), and a blank composite is a failed capture, so
+      it falls back instead of showing a black sheet. For the slide's refresh: the held
+      bitmap is re-decoded at the grab, because WebKit may drop a detached image's decoded
+      pixels. _Built and desktop-driven 2026-12-14; the check is the runbook's M57 run,
+      steps 1 and 6._
 
 _Acceptance (iPad, screen-recorded at 60 fps and stepped through):_
 - _20 turns in each mode show no black or soft frame when the turn starts._

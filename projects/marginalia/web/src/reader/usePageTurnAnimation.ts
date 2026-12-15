@@ -8,7 +8,7 @@ import {
   useReducedMotion,
 } from "motion/react";
 import type { PageTransition, SpreadMode } from "@marginalia/shared";
-import { capturePageSnapshot } from "./pageSnapshot.js";
+import { capturePageSnapshot, releaseCanvas } from "./pageSnapshot.js";
 import {
   cardLayout,
   composeCardSnapshot,
@@ -91,6 +91,21 @@ const CAPTURE_AHEAD_QUIET_MS = 250;
  * advances the page anyway. A fold that never draws (a lost context mid-turn)
  * must not stall the turn; this is the old behaviour's one frame, plus room. */
 const FIRST_FRAME_DEADLINE_MS = 250;
+/**
+ * M57: the back of the turning sheet is captured at no more than this scale.
+ * It is the one capture still taken *during* a gesture: it needs the page the
+ * turn has just advanced to, which no capture ahead can have. On the first iPad
+ * Timelines run, at 2x, it held the main thread for ~100 ms right after every
+ * curl grab (a 45–63 ms rasterize, then a 58–71 ms composite and a 30–39 ms
+ * texture upload), which is exactly where a flick is moving. The back is seen
+ * at an angle and under a lift (`backOfSheetPaper`), and 1.5x is what it was
+ * captured at until M57; 2x bought nothing there. ~56% of the pixels.
+ */
+const BACK_CAPTURE_MAX_SCALE = 1.5;
+/** M57: how long a slide turn waits for its held bitmap to be decoded again
+ * (see `captureCardImage`). A decode still pending after this is not waited
+ * for: the turn goes on, as it did before. */
+const REDECODE_DEADLINE_MS = 150;
 /** Absolute ceiling on the turn lock. Nothing legitimate holds it this long;
  * a lock older than this is a bug, not a state, and the reader must not have
  * to reload to turn a page again. */
@@ -458,13 +473,13 @@ export function usePageTurnAnimation({
    *
    * Always a new capture. `captureCardParts` below is what a turn calls.
    */
-  const captureFreshParts = useCallback(async (): Promise<CardParts | null> => {
+  const captureFreshParts = useCallback(async (maxScale?: number): Promise<CardParts | null> => {
     const container = containerRef.current;
     const card = cardRef.current;
     if (!container || !card) return null;
     const cardRect = card.getBoundingClientRect();
     const contentRect = container.getBoundingClientRect();
-    const src = await capturePageSnapshot(container);
+    const src = await capturePageSnapshot(container, { maxScale });
     if (!src) return null;
     return {
       src,
@@ -568,7 +583,10 @@ export function usePageTurnAnimation({
       image = await composeWithDeadline(parts);
     }
     if (!image) return null;
-    return { image, cardRect: parts.cardRect, contentWidth: parts.contentWidth };
+    // `owned`: a fresh capture belongs to this turn alone, and the turn gives
+    // its canvas back when it ends (`releaseCanvas`). The ahead capture's is
+    // kept, for a turn that springs back and is grabbed again.
+    return { image, cardRect: parts.cardRect, contentWidth: parts.contentWidth, owned: !ahead };
   }, [captureCardParts]);
 
   /**
@@ -602,8 +620,17 @@ export function usePageTurnAnimation({
    */
   const captureBackOfSheet = useCallback(
     (token: number, direction: "prev" | "next", cardRect: DOMRect, contentWidth: number) => {
-      void captureCard().then((back) => {
-        if (!back || backTurnRef.current !== token) return;
+      // Always fresh, and lighter than the front: see `BACK_CAPTURE_MAX_SCALE`.
+      void captureFreshParts(BACK_CAPTURE_MAX_SCALE).then(async (parts) => {
+        if (!parts || backTurnRef.current !== token) return;
+        const image = await composeWithDeadline(parts);
+        if (!image) return;
+        // Landed after its own turn ended: nothing will ever draw it.
+        if (backTurnRef.current !== token) {
+          releaseCanvas(image);
+          return;
+        }
+        const back = { image };
         const far = farLeafRect(
           cardRect.width,
           cardRect.height,
@@ -614,8 +641,25 @@ export function usePageTurnAnimation({
         backCardRef.current = { image: back.image, leafX: far.x };
       });
     },
-    [captureCard, spreadMode],
+    [captureFreshParts, spreadMode],
   );
+
+  /**
+   * The end of a curl turn: the back of the sheet goes, and so does the front
+   * when the turn captured it itself. Their canvases are given back a frame
+   * later, once the fold has unmounted. Bumping the token also releases a back
+   * capture still in flight, the moment it lands.
+   */
+  const endCurlCanvases = useCallback((front: HTMLCanvasElement | null) => {
+    const back = backCardRef.current?.image ?? null;
+    backCardRef.current = null;
+    backTurnRef.current += 1;
+    if (!back && !front) return;
+    requestAnimationFrame(() => {
+      releaseCanvas(back);
+      releaseCanvas(front);
+    });
+  }, []);
 
   /**
    * The slide's departing card: the same capture, decoded but *not*
@@ -638,6 +682,15 @@ export function usePageTurnAnimation({
     if (ahead) {
       ahead.slide ??= decodeWithDeadline(ahead.parts);
       image = await ahead.slide;
+      // Decoded once, when it was taken, and detached from the page since.
+      // WebKit may have dropped the decoded pixels of an image nothing was
+      // showing, and decodes a large one asynchronously when it is next
+      // painted: the departing page then paints blank for a frame or two, which
+      // reads as the page refreshing as it starts to move (operator, M57 first
+      // iPad run). Asking again costs nothing when the pixels are still there.
+      if (image) {
+        await withDeadline(image.decode().catch(() => undefined), REDECODE_DEADLINE_MS);
+      }
     } else {
       image = await decodeWithDeadline(parts);
     }
@@ -723,11 +776,19 @@ export function usePageTurnAnimation({
   resolveRendererRef.current = resolveRenderer;
   const aheadTimerRef = useRef(0);
 
+  /** An ahead capture nothing will use again gives its canvas back. Never
+   * called during a turn (`runAhead` waits out the turn lock), so the canvas
+   * is not on a mounted fold. */
+  const discardAhead = useCallback((entry: AheadCapture | null) => {
+    void entry?.curl?.then(releaseCanvas);
+  }, []);
+
   const dropAhead = useCallback(() => {
     window.clearTimeout(aheadTimerRef.current);
+    discardAhead(aheadRef.current);
     aheadRef.current = null;
     aheadInflightRef.current = null;
-  }, []);
+  }, [discardAhead]);
 
   /**
    * Takes the ahead capture if the page is idle and the one held is stale.
@@ -754,6 +815,7 @@ export function usePageTurnAnimation({
     if (inflight && inflight.generation === generation && sameCaptureKey(inflight.key, key)) return;
 
     // Exactly one: the stale capture goes before the new one is taken.
+    discardAhead(aheadRef.current);
     aheadRef.current = null;
     // Identifies this attempt, so a capture dropped or superseded while it was
     // being taken never becomes the held one.
@@ -770,7 +832,10 @@ export function usePageTurnAnimation({
       if (renderer === "curl") entry.curl = composeWithDeadline(parts);
       else entry.slide = decodeWithDeadline(parts);
       await (entry.curl ?? entry.slide);
-      if (aheadInflightRef.current?.attempt !== attempt) return null; // dropped meanwhile
+      if (aheadInflightRef.current?.attempt !== attempt) {
+        discardAhead(entry); // dropped meanwhile
+        return null;
+      }
       aheadRef.current = entry;
       return entry;
     })();
@@ -778,7 +843,7 @@ export function usePageTurnAnimation({
     void promise.finally(() => {
       if (aheadInflightRef.current?.attempt === attempt) aheadInflightRef.current = null;
     });
-  }, [readKey, validAhead, captureFreshParts]);
+  }, [readKey, validAhead, captureFreshParts, discardAhead]);
 
   const scheduleAhead = useCallback(() => {
     window.clearTimeout(aheadTimerRef.current);
@@ -1046,6 +1111,7 @@ export function usePageTurnAnimation({
         );
       } finally {
         setCurl(null);
+        endCurlCanvases(card.owned ? card.image : null);
       }
     },
     [
@@ -1055,6 +1121,7 @@ export function usePageTurnAnimation({
       captureCard,
       beginTurn,
       captureBackOfSheet,
+      endCurlCanvases,
       readOrigin,
       armFirstFoldFrame,
     ],
@@ -1246,6 +1313,9 @@ export function usePageTurnAnimation({
       /** The departing card is mounted and the gesture may paint. */
       let ready = false;
       let advanced = false;
+      /** The curl's front canvas when this drag captured it itself, given
+       * back at the exit (`endCurlCanvases`). */
+      let ownedFront: HTMLCanvasElement | null = null;
 
       // M20 step 2, "the drag reveals the next page": until now the rendition
       // was only advanced on *commit*, so for the whole drag the live DOM
@@ -1279,6 +1349,7 @@ export function usePageTurnAnimation({
         }
         const captured = await captureCard();
         if (!captured) return false;
+        if (captured.owned) ownedFront = captured.image;
         const firstFrame = armFirstFoldFrame();
         setCurl({
           image: captured.image,
@@ -1508,6 +1579,7 @@ export function usePageTurnAnimation({
           applyStageOffset(null);
           setSlide(null);
           setCurl(null);
+          if (!useSlide) endCurlCanvases(ownedFront);
           setGestureActive(false);
           turnLockRef.current = false;
           scheduleAhead();
@@ -1553,6 +1625,7 @@ export function usePageTurnAnimation({
       applyStageOffset,
       beginTurn,
       captureBackOfSheet,
+      endCurlCanvases,
       containerRef,
       cardRef,
       rendererRef,

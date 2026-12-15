@@ -11770,3 +11770,89 @@ every release.
 
 **Not done here:** frame-rate measurement (runbook step 5) and the snapshot probe at 2×
 (step 3), both of which need the iPad.
+
+## M57 — the first iPad run — 2026-12-14
+
+The operator ran the runbook's M57 steps on the iPad and sent two Web Inspector Timelines
+exports (one curl session of 3 drags, one slide session of 2), the snapshot probe, and
+feedback. The exports carry no Rendering Frames records, so frames were rebuilt from
+`animation-frame-fired`, `composite`, the event dispatches and GC.
+
+**Feedback.** (1) The flick is too eager: raise its speed and distance thresholds 8–10%.
+(2) A flick should track the finger and commit on release, but a flick that stops and
+*holds* before lifting should leave the page where it is, as a slow drag does. (3) The curl
+still sometimes shows a black graphic, less than before, mostly on quick flicks. (4) The
+slide mostly works. The departing page changes very subtly, and occasionally there is a
+fainter version of the old "refresh" effect on it.
+
+**Probe (step 3).** `ok: true`, `dpr: 2`, image 2136×1168, capture 54–100 ms (three of
+the five while a curl was in flight). The 2× capture works.
+
+**Frame rate (step 5): measured.** Per drag, split into the grab (first 320 ms), the drag
+and the 900 ms after release:
+
+| | curl grab | curl drag | curl after | slide grab | slide drag |
+|---|---|---|---|---|---|
+| rAF gaps > 20 ms | 5–6 | **0** | 0–6 | 1–2 | 0 |
+| longest gap | 69–96 ms | 17–18 ms | — | 28–97 ms (idle, touch slop) | — |
+| fold rAF work, median | ~1 ms | ~0.9 ms | | | |
+| composite, max | 59–71 ms | 6–9 ms | 13–71 ms | 8–22 ms | ~1 ms |
+
+- **Mid-drag is within budget, in both modes.** Neither standing hypothesis (allocation in
+  `pageFold.ts`, a React render per move) is the cost. The allocation is real, a 2–3 ms
+  partial GC every ~50 ms, but it fits.
+- **Every over-budget curl frame is at the grab or just after a release.** At the grab:
+  React mounts the fold (~20 ms), then the **back-of-sheet capture** runs, a 45–63 ms
+  `load` (rasterize + PNG encode), a 13–24 ms `load` (compose, plus a dev-only second PNG
+  encode for the M31 debug dump), a 58–71 ms composite, and a 30–39 ms frame that uploads
+  the new back texture. That is ~100+ ms of main thread in exactly the window a flick
+  moves in, so the sheet stops following the finger. After a release: the ahead capture
+  (48–68 ms `load`), 350–400 ms later.
+- The slide grab is clean; its gap is the finger still inside the touch slop, with no work
+  queued.
+
+**Memory.** WebKit's "other" category, where canvas backing stores land, rose ~55 MB per
+curl turn (103 → 159 → 214 MB) and fell only at a full GC. The slide rose ~10 MB per turn.
+Per curl turn the page made: the ahead rasterize and compose canvases, the back's two, and
+the far-leaf cover (spread mode), all at 2× and all left for the collector.
+
+### What was done
+
+- **Flick: 0.6 → 0.65 px/ms, 4% → 4.4%.** (Feedback 1.)
+- **A hold is not a flick** (`releaseHeld`, `RELEASE_HOLD_MS = 45`, 3 px slop). Before,
+  a pause of up to ~60 ms after a fast flick still averaged above the flick speed over the
+  80 ms window. (Feedback 2, the release half.)
+- **The back of the sheet is captured at 1.5×** (`BACK_CAPTURE_MAX_SCALE`), what it was
+  before M57. M57's case for 2× was that the capture had left the turn's critical path. That
+  is true of the front and never of the back, which needs the page the turn has just
+  advanced to. ~56% of the pixels to rasterize, encode, decode, compose and upload mid-grab.
+  (Feedback 2, the tracking half.)
+- **The M31 debug dump is opt-in** (`window.__marginaliaSnapshotDebug = {}`). Its bug was
+  fixed in M50.5 B5b, and its compose-time PNG encode was inside every dev-build grab.
+- **Canvases are given back, not left for GC** (`releaseCanvas`): the rasterize canvas as
+  soon as it is encoded, the back of the sheet and a turn's own fresh front when the turn
+  ends, an ahead capture when it is discarded, and `FarLeafCover`'s on unmount.
+- **A blank composite is a failed capture** (`composeCardSnapshot`'s corner check).
+  *Hypothesis, not established:* the remaining black is a canvas allocated over iOS's
+  canvas-memory cap. Such a canvas silently draws nothing, so the fold gets a clear texture
+  and samples black for its paper. It fits "more on quick flicks", since rapid turns make
+  more canvas garbage between GCs, and it fits M57's 2× having raised every canvas ~78%. The
+  release work above removes the pile-up, and the guard turns any remaining case into the
+  designed fallback instead of a black sheet.
+- **The slide re-decodes its held bitmap at the grab** (`REDECODE_DEADLINE_MS = 150`).
+  *Hypothesis for the refresh:* the ahead image sits detached for seconds, WebKit may drop
+  a detached image's decoded pixels, and it decodes a large image asynchronously when it is
+  next painted. The departing page then paints blank for a frame or two. `decode()` costs
+  nothing when the pixels are still there.
+- **Not addressed:** the "very subtle change" in the slide's departing page. It is most
+  likely the snapshot's rasterization (foreignObject text) differing slightly from the live
+  page's. It needs a side-by-side still to say more.
+
+**Driven** in Playwright WebKit at DPR 2 against a scratch stack (5195/5193), Alice, in
+spread mode. Slide: flicks commit, flick-then-hold (250 ms) releases at v=0 and falls back,
+a slow drag falls back, and all grabs used the ahead capture. Curl: hold and slow fall back,
+and a flick commits when the headless input keeps up (the earlier caveat stands). Rasterize
+logs show 2× for the ahead capture and 1.5× for the back. After five curl turns the only
+backed canvases are the WebGL canvas, the 8×8 paper samplers and the one held ahead
+capture. One drive between the capture fix and the `FarLeafCover` fix still showed a
+backed 1202×1422 canvas per turn, which is how the far-leaf cover was found.

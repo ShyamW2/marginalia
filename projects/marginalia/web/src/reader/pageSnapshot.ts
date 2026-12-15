@@ -83,6 +83,25 @@ const CAPTURE_TIMEOUT_MS = 700;
 // is ~22 MB, and M57 keeps exactly one.
 const MAX_CAPTURE_SCALE = 2;
 
+/** The capture's device scale: the screen's own, capped at `maxScale`. */
+const captureScale = (maxScale: number) =>
+  Math.min(window.devicePixelRatio || 1, MAX_CAPTURE_SCALE, maxScale);
+
+/**
+ * Gives a canvas's backing store back now, rather than whenever the collector
+ * gets to the element. On iOS that wait is the problem: WebKit caps the total
+ * canvas memory a page may hold, and a canvas created over the cap draws
+ * nothing. A full-screen 2x canvas is ~10 MB, and the first iPad Timelines run
+ * of M57 measured ~55 MB of capture canvases piling up per curl turn until a
+ * full GC (NOTES "M57 — the first iPad run"). Only for a canvas nothing will
+ * draw from again.
+ */
+export function releaseCanvas(canvas: HTMLCanvasElement | null | undefined): void {
+  if (!canvas) return;
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 /**
  * The window the snapshot depicts, and where it sits in the laid-out content.
  *
@@ -434,8 +453,12 @@ const NESTED_IMAGE_SETTLE_MS = 50;
  * them. The PNG, rather than the canvas itself, is what the rest of M20
  * already consumes.
  */
-async function rasterize(svgs: string[], viewport: CaptureViewport): Promise<string> {
-  const scale = Math.min(window.devicePixelRatio || 1, MAX_CAPTURE_SCALE);
+async function rasterize(
+  svgs: string[],
+  viewport: CaptureViewport,
+  maxScale: number,
+): Promise<string> {
+  const scale = captureScale(maxScale);
   const images = await Promise.all(svgs.map(loadSvg));
 
   const canvas = document.createElement("canvas");
@@ -460,6 +483,7 @@ async function rasterize(svgs: string[], viewport: CaptureViewport): Promise<str
     });
     recordSnapshotDebug({ rasterizeDataUrl: dataUrl });
   }
+  releaseCanvas(canvas);
   return dataUrl;
 }
 
@@ -499,13 +523,16 @@ function paperBackground(doc: Document): string {
  * instant the turn lands, same as the departing page's marks not mattering
  * once it's gone.
  */
-async function buildNativeSnapshot(container: HTMLElement): Promise<string | null> {
+async function buildNativeSnapshot(
+  container: HTMLElement,
+  maxScale: number,
+): Promise<string | null> {
   const canvases = Array.from(container.querySelectorAll("canvas"));
   if (canvases.length === 0) return null;
   const containerRect = container.getBoundingClientRect();
   if (containerRect.width <= 0 || containerRect.height <= 0) return null;
 
-  const scale = Math.min(window.devicePixelRatio || 1, MAX_CAPTURE_SCALE);
+  const scale = captureScale(maxScale);
   const out = document.createElement("canvas");
   out.width = Math.max(1, Math.round(containerRect.width * scale));
   out.height = Math.max(1, Math.round(containerRect.height * scale));
@@ -522,14 +549,16 @@ async function buildNativeSnapshot(container: HTMLElement): Promise<string | nul
       rect.height * scale,
     );
   }
-  return out.toDataURL("image/png");
+  const dataUrl = out.toDataURL("image/png");
+  releaseCanvas(out);
+  return dataUrl;
 }
 
-async function buildSnapshot(container: HTMLElement): Promise<string | null> {
+async function buildSnapshot(container: HTMLElement, maxScale: number): Promise<string | null> {
   const frame = container.querySelector("iframe");
   // No iframe: not a capture failure, just the other renderer — M42 §D2's
   // own path (native PDF, no sandboxed document to reach through).
-  if (!frame) return buildNativeSnapshot(container);
+  if (!frame) return buildNativeSnapshot(container, maxScale);
   const doc = frame.contentDocument;
   if (!doc?.documentElement) return null;
 
@@ -539,7 +568,7 @@ async function buildSnapshot(container: HTMLElement): Promise<string | null> {
   ];
   const overlays = serializeOverlays(frame);
   if (overlays) layers.push(buildOverlaySvg(viewport, overlays));
-  return await rasterize(layers, viewport);
+  return await rasterize(layers, viewport, maxScale);
 }
 
 /**
@@ -580,10 +609,16 @@ export function snapshotInset(container: HTMLElement): { x: number; y: number } 
   return { x, y };
 }
 
-export async function capturePageSnapshot(container: HTMLElement): Promise<string | null> {
+export async function capturePageSnapshot(
+  container: HTMLElement,
+  /** A lower ceiling on the capture's device scale than `MAX_CAPTURE_SCALE`,
+   * for a bitmap that is only seen briefly and at an angle (M57: the back of
+   * the turning sheet, captured mid-gesture). Same capture otherwise. */
+  { maxScale = MAX_CAPTURE_SCALE }: { maxScale?: number } = {},
+): Promise<string | null> {
   try {
     return await Promise.race([
-      buildSnapshot(container),
+      buildSnapshot(container, maxScale),
       new Promise<null>((resolve) => {
         setTimeout(() => resolve(null), CAPTURE_TIMEOUT_MS);
       }),

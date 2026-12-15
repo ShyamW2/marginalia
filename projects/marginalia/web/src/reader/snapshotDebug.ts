@@ -12,6 +12,12 @@
  * `.composedDataUrl` — paste either into a new tab's address bar to view the
  * intermediate bitmap; a black or oversized result on one device and not the
  * other is the "which stage" answer the task is after.
+ *
+ * **Opt-in since M57.** That bug was fixed in M50.5 B5b, and the composed
+ * record costs a full PNG encode per capture in every dev build, which is
+ * what the iPad runs: it showed up in M57's Timelines inside the turn's own
+ * grab. To record again, arm it from the console first:
+ * `window.__marginaliaSnapshotDebug = {}`.
  */
 export interface SnapshotDebugDump {
   rasterizeDataUrl?: string;
@@ -24,6 +30,12 @@ declare global {
   }
 }
 
+/** True once someone has armed the dump from the console. */
+export function snapshotDebugArmed(): boolean {
+  return window.__marginaliaSnapshotDebug !== undefined;
+}
+
 export function recordSnapshotDebug(patch: SnapshotDebugDump): void {
+  if (!snapshotDebugArmed()) return;
   window.__marginaliaSnapshotDebug = { ...window.__marginaliaSnapshotDebug, ...patch };
 }

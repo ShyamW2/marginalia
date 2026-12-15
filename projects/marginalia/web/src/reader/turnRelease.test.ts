@@ -5,7 +5,10 @@ import {
   FLICK_MIN_SETTLE_SCALE,
   FLICK_VELOCITY_PX_PER_MS,
   pushPointerSample,
+  releaseHeld,
   releaseVelocityX,
+  RELEASE_HOLD_MS,
+  RELEASE_HOLD_SLOP_PX,
   RELEASE_VELOCITY_WINDOW_MS,
   type PointerSample,
 } from "./readerGeometry.js";
@@ -51,6 +54,30 @@ describe("releaseVelocityX", () => {
   it("is zero with fewer than two samples", () => {
     expect(releaseVelocityX([], 0)).toBe(0);
     expect(releaseVelocityX([{ x: 1, y: 0, t: 0 }], 0)).toBe(0);
+  });
+});
+
+describe("releaseHeld", () => {
+  // Operator, 2026-12-14: a flick that stops and holds before lifting keeps the
+  // page where it is, as a slow drag's release would.
+  it("is a hold when the finger rested at the end of a flick before lifting", () => {
+    const samples = drag(400, 300, 80);
+    expect(releaseHeld(samples, 80 + RELEASE_HOLD_MS)).toBe(true);
+    expect(releaseVelocityX(samples, 80 + RELEASE_HOLD_MS)).toBe(0);
+  });
+
+  it("counts a resting finger's jitter as rest", () => {
+    const samples = drag(400, 300, 80);
+    pushPointerSample(samples, { x: 300 + RELEASE_HOLD_SLOP_PX - 1, y: 1, t: 100 });
+    pushPointerSample(samples, { x: 300, y: 0, t: 120 });
+    expect(releaseHeld(samples, 80 + RELEASE_HOLD_MS)).toBe(true);
+  });
+
+  it("is not a hold when the finger lifts while still moving, or after a brief pause", () => {
+    const samples = drag(400, 300, 80);
+    expect(releaseHeld(samples, 80)).toBe(false);
+    expect(releaseHeld(samples, 80 + RELEASE_HOLD_MS / 2)).toBe(false);
+    expect(Math.abs(releaseVelocityX(samples, 80))).toBeGreaterThan(FLICK_VELOCITY_PX_PER_MS);
   });
 });
 

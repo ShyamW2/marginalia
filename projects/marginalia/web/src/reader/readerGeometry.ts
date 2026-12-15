@@ -270,11 +270,27 @@ export function farLeafRect(
  */
 export const RELEASE_VELOCITY_WINDOW_MS = 80;
 /** M57: a release this fast in the turn's direction commits, wherever it is.
- * px/ms of pointer travel. A starting point, tuned on the iPad (TASKS.md M57). */
-export const FLICK_VELOCITY_PX_PER_MS = 0.6;
+ * px/ms of pointer travel. Started at 0.6; raised ~8% after the first iPad run
+ * found the flick too eager (operator, 2026-12-14). */
+export const FLICK_VELOCITY_PX_PER_MS = 0.65;
 /** M57: …provided the turn has got at least this far, in the renderer's own
- * progress coordinate. Stops a twitch at the grab from turning the page. */
-export const FLICK_MIN_PROGRESS = 0.04;
+ * progress coordinate. Stops a twitch at the grab from turning the page.
+ * Started at 0.04; raised 10% with the velocity. */
+export const FLICK_MIN_PROGRESS = 0.044;
+/**
+ * M57: a finger that stops at the end of its flick and *then* lifts is holding
+ * the page, not flicking it, and the page stays where a slow drag's would
+ * (operator, 2026-12-14). Still means within `RELEASE_HOLD_SLOP_PX` of where it
+ * lifted, for at least this long before lifting.
+ *
+ * Shorter than the velocity window on purpose: without it, a pause of up to
+ * ~60 ms after a fast flick still averaged out above the flick speed. 45 ms is
+ * about three touch samples on a 60 Hz digitiser, and a hand in motion never
+ * goes that long without one.
+ */
+export const RELEASE_HOLD_MS = 45;
+/** A resting fingertip still jitters by a pixel or two. */
+export const RELEASE_HOLD_SLOP_PX = 3;
 /** M57: the shortest a flicked settle may get, as a fraction of its normal
  * duration, so a very fast flick still reads as a page landing, not a cut. */
 export const FLICK_MIN_SETTLE_SCALE = 0.4;
@@ -340,7 +356,8 @@ export function pushPointerSample(
  * `releaseT` is when the release happened. A pointer that stopped moving and
  * then lifted has its last sample well before the release, so the stillness
  * counts: velocity is distance over the time **to the release**, not to the
- * last move. Zero with fewer than two samples.
+ * last move. Zero with fewer than two samples, and zero for a pointer that was
+ * held still before it lifted (`releaseHeld`).
  */
 export function releaseVelocityX(
   samples: readonly PointerSample[],
@@ -348,6 +365,7 @@ export function releaseVelocityX(
   windowMs: number = RELEASE_VELOCITY_WINDOW_MS,
 ): number {
   if (samples.length < 2) return 0;
+  if (releaseHeld(samples, releaseT)) return 0;
   const last = samples[samples.length - 1]!;
   const cutoff = releaseT - windowMs;
   let start = samples.findIndex((s) => s.t >= cutoff);
@@ -359,6 +377,33 @@ export function releaseVelocityX(
   // that last moved before it was holding still.
   if (last.t < cutoff) return 0;
   return (last.x - first.x) / dt;
+}
+
+/**
+ * M57: was the pointer at rest, within `slopPx` of where it lifted, for at
+ * least `holdMs` before the release? Read off the samples: the rest began at
+ * the newest sample that was still outside the slop, or, failing that, the
+ * oldest one kept. A pointer that sends no moves while it is still (iOS sends
+ * none) counts its rest from its last move.
+ */
+export function releaseHeld(
+  samples: readonly PointerSample[],
+  releaseT: number,
+  holdMs: number = RELEASE_HOLD_MS,
+  slopPx: number = RELEASE_HOLD_SLOP_PX,
+): boolean {
+  if (samples.length === 0) return false;
+  const last = samples[samples.length - 1]!;
+  let restFrom = samples[0]!.t;
+  for (let i = samples.length - 1; i >= 0; i--) {
+    const s = samples[i]!;
+    if (Math.hypot(s.x - last.x, s.y - last.y) > slopPx) {
+      // At rest from the first sample after it, the first one inside the slop.
+      restFrom = samples[i + 1]!.t;
+      break;
+    }
+  }
+  return releaseT - restFrom >= holdMs;
 }
 
 export interface TurnReleaseDecision {

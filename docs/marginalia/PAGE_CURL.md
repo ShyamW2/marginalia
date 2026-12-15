@@ -519,6 +519,16 @@ faster "copy the last capture" path is exactly what this section warns against. 
 cap is now 2 (was 1.5), and consumers still read the scale back from the bitmap. When no valid
 capture is held, a turn captures as it always did. Rulings: decisions.md 2026-12-14 (M57).
 
+Two rules followed from the first iPad run (NOTES "M57 — the first iPad run"):
+- **The back of the sheet is still captured mid-gesture**, because it needs the page the turn
+  has just advanced to. It passes `{ maxScale: 1.5 }` to the same `capturePageSnapshot`. It
+  is the only capture on the grab's critical path, and at 2× it measured ~100 ms of main
+  thread at the moment a flick moves.
+- **Canvases are given back, not left to the collector** (`releaseCanvas`). iOS caps the
+  canvas memory a page may hold, and a canvas created over the cap silently draws nothing.
+  So a composite whose paper-filled corner reads back clear is a failed capture
+  (`composeCardSnapshot`), never a card for the fold to sample.
+
 ### The harness is still the place to judge the look
 
 `web/harness/pageFold.html` imports `pageFold.ts` straight from source, paints a synthetic

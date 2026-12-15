@@ -175,7 +175,7 @@ builds only.
 1. **No flash.** In curl mode, read normally and turn 20 pages by dragging, then 20 in slide
    mode. No turn shows a black frame, a soft frame or the next page before the sheet lifts.
    In the console, count `turn capture: ahead` against `turn capture: fresh` at the grab. The
-   `fresh` right after each curl grab is the back of the sheet; ignore it. If grabs during
+   back of the sheet no longer logs a line (since the first run). If grabs during
    steady reading are mostly `fresh`, record how long you were on each page.
 2. **After a change.** Add a highlight, change the theme, change the font size, rotate. Each
    time, turn at once: the departing page must show the change. A stale page here is a
@@ -185,9 +185,19 @@ builds only.
 4. **Flick.** In both modes, a quick 2 cm flick turns the page, and a slow 2 cm drag falls
    back. Each release logs `turn release: <mode> v=… progress=… → commit|back`. If a flick
    you meant falls back, or a drag you didn't mean commits, record the line. The numbers
-   (0.6 px/ms, 4%) are tuned from those lines, and the final values go into TASKS.md M57.
+   (0.65 px/ms, 4.4% since the first run) are tuned from those lines, and the final values go
+   into TASKS.md M57. Also: a quick flick that stops and holds for a beat before lifting must
+   fall back (`v=0.00`), and during a quick curl flick the sheet must stay under the finger
+   from the first frame.
 5. **Frame rate.** In Timelines (JavaScript & Events, Layout & Rendering, Rendering Frames),
    record one curl and one slide drag. For frames over 16.7 ms, record where the time goes:
    script, React renders, layout, or texture upload. Note whether the first curl of a session
-   is slower than later ones (the shader compiles once).
+   is slower than later ones (the shader compiles once). *Second run:* tick **Rendering
+   Frames** before recording (the first export had none), and compare the curl grab's first
+   320 ms against NOTES "M57 — the first iPad run". The back-of-sheet `load` should be about
+   half of its 45–63 ms, and the second `load` should drop out.
+6. **Memory under rapid turns.** Record a Timelines run with **Memory** while flicking 15
+   curl turns as fast as you can. Before the first-run fixes, "other" climbed ~55 MB per curl
+   turn until a full GC. Record the climb per turn now. Any black frame in this step is the
+   finding: note the turn number and the theme.
 

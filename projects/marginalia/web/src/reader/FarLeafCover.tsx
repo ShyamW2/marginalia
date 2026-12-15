@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { leafSourceRect } from "./pageFold.js";
+import { releaseCanvas } from "./pageSnapshot.js";
 import styles from "./FarLeafCover.module.css";
 
 interface FarLeafCoverProps {
@@ -55,6 +56,14 @@ export function FarLeafCover({ image, farX, leafWidth, leafHeight, stageWidth }:
     // follows, and for the same reason: the bitmap never changes mid-fold.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [image, farX, leafWidth, leafHeight, stageWidth]);
+
+  // M57: the backing store goes with the mount, not with the next GC. One of
+  // these is a full leaf at 2x on every spread turn, and iOS caps the canvas
+  // memory a page may hold (`releaseCanvas`).
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    return () => releaseCanvas(canvas);
+  }, []);
 
   return (
     <div

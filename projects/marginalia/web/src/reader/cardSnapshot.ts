@@ -23,7 +23,7 @@
  * is a real cost on the interaction path for no benefit.
  */
 import { samplePaperColor, type Rgb } from "./pageFold.js";
-import { recordSnapshotDebug } from "./snapshotDebug.js";
+import { recordSnapshotDebug, snapshotDebugArmed } from "./snapshotDebug.js";
 
 /** Where the captured content sits inside the card, in CSS px. All four
  * numbers come from `getBoundingClientRect()` on `.pageClip` and
@@ -126,6 +126,16 @@ export function loadSnapshotImage(src: string): Promise<HTMLImageElement | null>
 
 const rgbCss = (rgb: Rgb) => `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
 
+/** One pixel read back from the canvas's top-left corner. A context that
+ * cannot read back at all is taken as drawn, not blank. */
+function canvasIsBlank(ctx: CanvasRenderingContext2D): boolean {
+  try {
+    return ctx.getImageData(0, 0, 1, 1).data[3] === 0;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Composites a page snapshot into a card-sized canvas over the page's own
  * paper colour. Returns `null` if the snapshot will not decode, which the
@@ -156,6 +166,13 @@ export async function composeCardSnapshot(
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(image, rect.dx, rect.dy);
 
+  // M57: the corner is the paper fill, opaque by construction, so a clear
+  // pixel there means the canvas has no backing store. iOS WebKit hands one
+  // out silently when a page is over its canvas-memory cap: every draw is a
+  // no-op and the fold samples a clear card, whose "paper" is black. That is a
+  // failed capture, and the turn falls back as for any other.
+  if (canvasIsBlank(ctx)) return null;
+
   // M31 §0h: see snapshotDebug.ts — the other of the two log points, paired
   // with pageSnapshot.rasterize's. `rect` is `cardCompositeRect`'s output,
   // the leading suspect per 0g: it recovers scale as a ratio
@@ -168,7 +185,7 @@ export async function composeCardSnapshot(
       layout,
       rect,
     });
-    recordSnapshotDebug({ composedDataUrl: canvas.toDataURL("image/png") });
+    if (snapshotDebugArmed()) recordSnapshotDebug({ composedDataUrl: canvas.toDataURL("image/png") });
   }
   return canvas;
 }
