@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useThree } from "@react-three/fiber";
 import { SRGBColorSpace, Texture, TextureLoader } from "three";
 
 const loader = new TextureLoader();
@@ -30,9 +31,17 @@ export interface SpreadTextures {
  * `null` for a null source, and `null` if the image fails to decode — the
  * caller falls back to blank paper, which is what the spread was before this
  * existed and remains the correct degradation.
+ *
+ * M59 "warm up": the texture is uploaded **here, when it decodes**, not by the
+ * first frame that draws it. three uploads lazily, so before this the upload
+ * of a full-pane capture (2× on the iPad, several MB) landed inside a frame of
+ * the opening's settle beat, the one frame of the sequence that had to do it.
+ * The decode callback runs between frames, and the frame that first shows the
+ * printed page uploads nothing.
  */
 export function useSpreadTexture(src: string | null): SpreadTextures | null {
   const [textures, setTextures] = useState<SpreadTextures | null>(null);
+  const gl = useThree((state) => state.gl);
 
   useEffect(() => {
     if (!src) {
@@ -62,6 +71,12 @@ export function useSpreadTexture(src: string | null): SpreadTextures | null {
           right.dispose();
           return;
         }
+        // One upload: `left` is a clone sharing the image, and three keys the
+        // GPU copy by source, so warming either warms both.
+        performance.mark("marginalia:spread-upload:start");
+        gl.initTexture(right);
+        gl.initTexture(left);
+        performance.measure("marginalia:spread-upload", "marginalia:spread-upload:start");
         setTextures(loaded);
       },
       undefined,
@@ -76,7 +91,7 @@ export function useSpreadTexture(src: string | null): SpreadTextures | null {
       loaded?.left.dispose();
       loaded?.right.dispose();
     };
-  }, [src]);
+  }, [src, gl]);
 
   return textures;
 }

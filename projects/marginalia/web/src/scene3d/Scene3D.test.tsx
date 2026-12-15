@@ -38,7 +38,10 @@ afterEach(() => {
 // gating — doesn't depend on anything three.js actually draws, so a stand-in
 // that renders a plain <canvas> and forwards `onCreated` is enough to test it
 // without a real GPU.
+const fakeThree = { gl: { compile: () => new Set() }, scene: {}, camera: {} };
+
 vi.mock("@react-three/fiber", () => ({
+  useThree: (selector: (state: typeof fakeThree) => unknown) => selector(fakeThree),
   Canvas: ({
     children,
     onCreated,

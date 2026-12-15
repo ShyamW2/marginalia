@@ -13,7 +13,7 @@ import {
 import type { MotionValue } from "motion/react";
 import { Book3D } from "../scene3d/Book3D.js";
 import { CameraRig } from "../scene3d/CameraRig.js";
-import { useDepartedBook } from "../scene3d/departedBook.js";
+import { useDepartedVisibility } from "../scene3d/departedBook.js";
 import { floorShadowOffset } from "../scene3d/sceneLightMath.js";
 import { requestShadowUpdate, setShadowFocus } from "../scene3d/shadowFrustum.js";
 import {
@@ -128,13 +128,6 @@ export function DeskScene3D({
   });
 
   const zOrders = useMemo(() => books.map((b) => b.zOrder), [books]);
-  // The book the opening has taken off this desk, if any — see
-  // `departedBook.ts` for why this arrives as a subscription rather than a
-  // prop. While the opening holds this layer, the desk goes on rendering
-  // underneath the travelling book, and drawing that book here as well would
-  // show it in two places at once.
-  const departed = useDepartedBook();
-
   return (
     <>
       <DeskCameraRig />
@@ -142,16 +135,14 @@ export function DeskScene3D({
       <DeskSurface deskRef={deskRef} originRef={originRef} />
       {turntable && <Turntable3D {...turntable} />}
       {notepad && <Notepad3D {...notepad} />}
-      {books
-        .filter((book) => book.resourceId !== departed)
-        .map((book) => (
-          <DeskBook3D
-            key={book.resourceId}
-            book={book}
-            originRef={originRef}
-            elevation={BOOK_BASE_ELEVATION + stackElevation(book.zOrder, zOrders, STACK_STEP)}
-          />
-        ))}
+      {books.map((book) => (
+        <DeskBook3D
+          key={book.resourceId}
+          book={book}
+          originRef={originRef}
+          elevation={BOOK_BASE_ELEVATION + stackElevation(book.zOrder, zOrders, STACK_STEP)}
+        />
+      ))}
     </>
   );
 }
@@ -428,6 +419,17 @@ function DeskBook3D({
   const thickness = useMemo(() => bookThickness(book.resourceId), [book.resourceId]);
   const contactMaterial = useMemo(() => makeSoftShadowMaterial(CONTACT_OPACITY), []);
   const gl = useThree((state) => state.gl);
+
+  // The book the opening (or the put-down) has taken off this desk is hidden,
+  // not unmounted: the room keeps rendering under the travelling book, and
+  // this copy must vanish in the very frame that one first draws and come back
+  // in the frame it leaves (M59, `departedBook.ts`). A remount would cost
+  // that frame.
+  useDepartedVisibility(book.resourceId, (visible) => {
+    groupRef.current.visible = visible;
+    contactRef.current.visible = visible;
+    requestShadowUpdate(gl);
+  });
 
   useEffect(() => {
     contactRef.current.onBeforeRender = () => syncSoftShadowOpacity(contactMaterial);

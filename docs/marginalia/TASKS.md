@@ -4163,7 +4163,7 @@ _Acceptance (iPad, screen-recorded at 60 fps and stepped through):_
 
 ### M58 — The annotation panel, and fullscreen on the iPad
 
-- [ ] **The panel always opens inside the page.** It sometimes opens across the page edge,
+- [x] **The panel always opens inside the page.** It sometimes opens across the page edge,
       and sometimes can't be dragged. *Cause not established.* It corrects itself after a
       screenshot, which suggests the opening position is computed from a stale rect and only
       fixed by the next resize or `visualViewport` event. *Diagnostic:* on the device, log the
@@ -4171,16 +4171,44 @@ _Acceptance (iPad, screen-recorded at 60 fps and stepped through):_
       is clamped to the roam bounds when the panel mounts **and on every `visualViewport`
       resize**. Dragging is never disabled while the panel is open. The operator has two
       screenshots of a bad and a good opening; ask for them when this starts.
-- [ ] **Wider by default, and the whole panel scrolls when it is short.** Raise the default
+      _Built 2026-12-15; cause found by reading and confirmed by an A/B in WebKit and Chromium.
+      The mount clamp measured the panel with `getBoundingClientRect()` while motion's
+      `initial` pose (`scaleY: 0.06` about the top edge) was applied, so it saw a box ~6% of
+      its height, decided it fit, and the panel then unfolded past the bounds. Low enough,
+      the header (the only drag handle) went off the page too, which is "can't be dragged".
+      Reduced motion never showed it. On `main`, highlights 82% and 95% down an 834px window
+      opened with the panel's bottom at 968px. Now the clamp reads the untransformed box
+      (`untransformedPanelRect`, offsets plus the drag offset), insets by 8px for the tilt,
+      and re-runs on every window and `visualViewport` resize. Driven: four anchors × two
+      browsers all open inside and drag; a window shrunk to 600px pulls an open panel in.
+      Screenshots not yet asked for. They would confirm the device case is this one._
+- [x] **Wider by default, and the whole panel scrolls when it is short.** Raise the default
       width by one step; choose the number against a spread leaf on an 11" iPad in landscape.
       When the panel's height is capped (keyboard up, or a small window), the panel body
       scrolls as one piece. The Ask button and the composer keep the `paper` register's
       minimum touch size (DESIGN.md, "The control system").
-- [ ] **The quote opens collapsed to two lines.** A tap expands it, and another tap collapses
+      _Built 2026-12-15: `min(24rem, …)` (384px, from 340). On an 11" spread leaf the text
+      column measured 454px, so the panel covers one page and none of the other. The header
+      and the composer are pinned, and `.body` (meta, note, conversation) is the one scroller
+      and the part that gives up height. Send and Stop lost their `min-height: 0` and keep
+      `sm`'s 32px, and the composer's field keeps two lines. Off the device the capped case
+      was only exercised by shrinking the window. The keyboard case is the runbook's M58
+      step 2._
+- [x] **The quote opens collapsed to two lines.** A tap expands it, and another tap collapses
       it. This also frees height for the composer, which solves most of the keyboard problem.
+      _Built 2026-12-15. The CSS already said two lines, but two things defeated it on the
+      iPad. (1) The clamp was on the `<button>` itself, and WebKit does not lay a button's
+      own box out as `-webkit-box`. It is on an inner `.quoteText` span now. (2) A touch drag
+      started on the quote often ends with no click, which left `quoteDraggedRef` set, so the
+      next plain tap was swallowed. The flag is now cleared at every pointerdown. Expanded, a
+      long quote is capped at nine lines and scrolls; a touch there scrolls, not drags.
+      Driven in WebKit: a 400-character quote opens at 2 lines, and tap/tap toggles it._
 - [ ] **Keyboard fit**, taken over from M54. It is built but uncommitted, in
       `threads/keyboardFit.ts`. Verify it on the device with the three items above, since all
       four share the panel's bounds.
+      _It was committed with M54 after all (on `main` before this arc). M58 changed only two
+      inputs: the lift is measured from the untransformed box too, since the keyboard can rise
+      mid-unfold, and the part that shrinks is `.body` now. Device-only: runbook M58 step 2._
 - [ ] **Fullscreen becomes focus mode on hosts without real fullscreen.** *Premise check:*
       `WKWebView` doesn't enable element fullscreen, so on the iPad
       `document.documentElement.requestFullscreen` doesn't exist and the call does nothing
@@ -4195,6 +4223,17 @@ _Acceptance (iPad, screen-recorded at 60 fps and stepped through):_
       the existing `f` mode that hides marks without changing the layout. That is the lighter
       mode the operator asked for. ⚠️ If the cause is memory, fix it anyway: the immersive
       chrome the operator plans will relayout the same way.
+      _Built 2026-12-15. `HostCapabilities.fullscreen`: true from the Node host, false from the
+      iOS worker. A server that predates it omits it and is read as true. ReaderView routes the
+      button, `f` in the window and `f` in the section iframe through one
+      `handleFullscreenControl`. Without the capability it is focus mode, and the button reads
+      "Hide notes" / "Show notes", pressed while on. **Premise corrected:** focus mode (it is
+      `n`, not `f`) did change the layout. It unmounted the margin rail, which widened the stage
+      from 1118 to 1162px and repaginated the book, the very relayout being avoided. The rail is
+      now hidden and inert in focus mode, keeping its space (decisions.md 2026-12-15). Driven,
+      Chromium and WebKit, with `/api/capabilities` answered as the iPad: the button and `f`
+      toggle focus mode and the stage rect does not move. As the desktop: real fullscreen.
+      **Open:** the crash's cause. The Xcode-attached diagnostic is the runbook's M58 step 4._
 
 _Acceptance:_
 - _Open 20 highlights at different places on the page, in single and spread mode, with the
@@ -4208,26 +4247,75 @@ _Acceptance:_
 The spec is settled decision 14's continuity rules: "object permanence is a property of the
 handoff, not of the animation."
 
-- [ ] **No duplicate book when it opens or closes.** Sometimes the opening book and its resting
+- [x] **No duplicate book when it opens or closes.** Sometimes the opening book and its resting
       copy on the desk show at the same time. *Cause not established.* *Candidate:* the desk
       hides its copy on state that is set after the opening's first frame, or on a
       texture-ready event that races the opening. → *Rule:* the desk copy is hidden **in the
       same frame** in which the opening copy first draws. It is shown again only after the
       close's last frame. The handoff is one state change, not two effects. *Acceptance:* 30
       opens and closes recorded at 60 fps, and no frame shows both copies.
-- [ ] **Warm up before the tap.** `reader/preload.ts` already fetches the code chunk on the
+      _Built 2026-12-15; the candidate was right by reading. The opening set `departedBook`
+      from a DOM `useEffect`, and the Desk *unmounted* its copy through a re-render in the
+      canvas's own React root. Neither was tied to the frame in which the opening first drew,
+      and showing the copy again was a remount (a frame with neither). Now `departedBook.ts`
+      holds **claims**. `BookOpening3D` claims the book inside its first `useFrame` and
+      releases it in a layout-effect cleanup, the commit that removes its copy. The put-down
+      also claims from its mount, because its bridge picture already is the book. Surface
+      copies are never unmounted: `useDepartedVisibility` writes `visible` (and asks for a
+      shadow update) from a synchronous listener, so it lands before that frame's
+      `gl.render`. Unit-tested. The 60 fps recording is the runbook's M59 step 1._
+- [x] **Warm up before the tap.** `reader/preload.ts` already fetches the code chunk on the
       gesture before the tap. Extend it to the opening's textures (the cover and the spread
       capture), so the opening's first frame uploads nothing. Measure first, as in M57: record
       one opening in Timelines and name the slow frames.
-- [ ] **Swiping down scrubs the close.** Today `isDepartureSwipe` (`readerGeometry.ts`)
+      _Measured 2026-12-15 on the Mac's GPU (Chromium through ANGLE/Metal; headless SwiftShader
+      spends ~210ms compositing every frame and can't name anything). NOTES "M59" has the
+      table. **The premise didn't hold:** the first frame uploads nothing already, because
+      the cover, the palette and the spine are cached and resident from the surface that drew
+      them. The costs were elsewhere. (1) **Two shader links**, which were the largest costs:
+      17ms at the landing, when the room's fade flips `transparent` on every material, and
+      3–10ms when the printed spread first shows. Both are compiled ahead now: `FadingLayer`
+      compiles its transparent variants in idle time 600ms after mount, and `BookOpening3D`
+      compiles the spread's program at mount. Re-measured, ~1ms. (2) The spread's upload
+      moved into its decode callback (`gl.initTexture`, 4.5ms, off any frame). (3) Not
+      changed: the first frame is ~34ms of React committing `ReaderView`'s mount in the same
+      commit as the overlay, and the landing capture rasterizes for ~20ms during the hold.
+      `preload.ts` is unchanged: nothing it could warm was cold. The marks
+      `marginalia:opening`, `marginalia:book3d:first-frame` and `marginalia:spread-upload` name
+      the frames in Web Inspector's Timelines in any build. The iPad recording is the runbook's
+      M59 step 2._
+- [x] **Swiping down scrubs the close.** Today `isDepartureSwipe` (`readerGeometry.ts`)
       recognises the swipe and then plays a fixed animation. → The close becomes **one
       timeline**, driven by finger progress (`dy` over the swipe's travel) while the finger is
       down, and by the clock after release. Moving the finger back up opens the book again. On
       release, M57's position-or-velocity rule decides close or reopen. With reduced motion
       there is no scrubbing, only a crossfade on release.
+      _Built 2026-12-15. A steep downward drag (24px, within 30° of vertical) declares a
+      departure, and the reading pane follows the finger: `.stage` moves down and shrinks to
+      55%, written per frame, never through React. The chrome fades with it. Progress is `dy`
+      over two thirds of the page, so the commit position (0.5) is where the old discrete
+      trigger fired. On a commit the pane is left where the finger put it, and `startPutDown`
+      measures it there, so the put-down's bridge and 3D landing start from that rect (driven:
+      the bridge's first frame is at the released pane's exact rect). On a reopen the clock
+      springs it back. The capture starts at the declaration, so it is usually ready by
+      release. **M57's rule is restated, not imported:** it lives on the unmerged M57 branch,
+      so `departureScrub.ts` carries it on the vertical axis with M57's tuned numbers. When M57
+      merges it should call `decideTurnRelease` (NOTES "M59"). The stage's own departure used
+      to `navigate("/")` with no put-down. Both attachments now scrub. Driven with CDP touch in
+      Chromium: down and back up reopens, a held drag past the threshold closes, a 120px flick
+      at 1.85 px/ms closes, a short slow drag reopens. Reduced motion uses the old position
+      test on release._
 - [ ] **Desk ↔ shelf.** "The Desk" and "The Shelf" titles sit at the same screen position;
       today the shelf's sits too far right. The switch becomes a camera move or a crossfade
       instead of a cut. One screen in Claude design picks which.
+      _Titles built 2026-12-15, measured: the Desk's page is full width and the shelf's was
+      centred in 1100px, so the shelf's title sat at x=71 against the Desk's 24 on an 11"
+      iPad, and at 230 on a 1512px Mac. The shelf is now full width like the Desk (both are
+      rooms), and the list stays centred. Driven: Desk and Shelf both at x=24 in both browsers
+      at both widths. **The switch is not built.** It waits on the design screen. A true
+      crossfade would put two `CameraRig`s on the one canvas at once, and a dip would make a
+      second caller of `useScene3DFade`, whose docstring limits it to the opening's handoff.
+      Both are seam decisions, not implementation ones._
 
 _Acceptance: the per-item criteria above. In addition, stopping a finger mid-swipe holds the
 book half-closed, and moving it back up reopens the book._

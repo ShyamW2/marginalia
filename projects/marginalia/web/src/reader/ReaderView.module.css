@@ -920,7 +920,21 @@
   transition: opacity var(--duration-standard) var(--ease-standard);
 }
 
+/* M58: focus mode. Hidden, not removed, so the stage keeps its width. */
+.marginRailHidden {
+  visibility: hidden;
+}
+
 .marginRailFaint:hover,
 .marginRailFaint:focus-within {
   opacity: 1;
+}
+
+/* M59: while a downward swipe scrubs the close, the reader's chrome fades
+   with it (`useDepartureScrub` writes `--departure-fade`, 0 → 1), so what
+   follows the finger is the page alone. Not transitioned: the finger is the
+   clock. */
+.wrapper[data-departing] .topRow,
+.wrapper[data-departing] .footer {
+  opacity: calc(1 - var(--departure-fade, 0));
 }

@@ -1,7 +1,11 @@
 .panel {
   position: absolute;
   right: 0.75rem;
-  width: min(340px, calc(100% - 2rem));
+  /* M58: one step wider than the 340px it was (24rem = 384px). Chosen against
+     a spread leaf on an 11" iPad in landscape (1194×834), where a leaf's text
+     column measured 454px: the panel covers most of one page and none of the
+     other. */
+  width: min(24rem, calc(100% - 2rem));
   max-height: calc(100% - 2rem);
   display: flex;
   flex-direction: column;
@@ -97,6 +101,8 @@
      be unreachable wherever a resize strip happens to underlap it. */
   position: relative;
   z-index: 2;
+  /* M58: pinned. The body below is what gives up height. */
+  flex-shrink: 0;
 }
 
 /* M19.6 "the quote expands": a <button> now (was a <span>) so it's
@@ -111,6 +117,7 @@
    less of that shared space, per the same feedback. */
 .quote {
   flex: 1;
+  min-width: 0;
   border: none;
   background: none;
   padding: 0;
@@ -121,13 +128,29 @@
   font-style: italic;
   color: var(--color-text-muted);
   line-height: 1.4;
+}
+
+/* M58: the two-line clamp sits on this span, not on the button. WebKit does
+   not lay a <button>'s own box out as -webkit-box, so the clamp on the button
+   did nothing on the iPad and the quote always opened in full. */
+.quoteText {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
+/* Expanded, a long quote is capped and scrolls inside the header, so it can
+   never push the composer out of a capped panel. */
 .quoteExpanded {
+  max-height: 12.6em; /* nine lines at 1.4 */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.quoteExpanded .quoteText {
+  display: block;
   -webkit-line-clamp: unset;
   overflow: visible;
 }
@@ -243,10 +266,19 @@
   background: color-mix(in srgb, var(--color-bg-raised) 80%, var(--spine-kind, var(--color-accent)) 20%);
 }
 
-.messages {
-  flex: 1;
+/* M58: the panel's one scroller, between the pinned header and composer.
+   `.body` is the panel's only `min-height: 0` child, so it is the part that
+   shrinks when the height is capped (keyboardFit.ts). The conversation inside
+   it no longer scrolls on its own. */
+.body {
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.messages {
   padding: 0.75rem;
   display: flex;
   flex-direction: column;
@@ -374,6 +406,7 @@
 .composer {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 0.4rem;
   padding: 0.6rem;
   border-top: 1px solid var(--color-border);
@@ -415,6 +448,8 @@
 
 .textarea {
   flex: 1;
+  /* Two lines at least, even when the body has given up all it can. */
+  min-height: 2.9rem;
   resize: none;
   border: 1px solid var(--color-border);
   border-radius: 8px;
@@ -435,9 +470,11 @@
   opacity: 0.6;
 }
 
+/* M58: no `min-height: 0` here any more. Ask keeps the register's own `sm`
+   minimum (32px, Button.module.css), which is the touch size the control
+   system promises. */
 .sendButton,
 .stopButton {
-  min-height: 0;
   padding: 0.5rem 0.8rem;
   white-space: nowrap;
 }

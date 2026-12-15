@@ -24,6 +24,11 @@ export interface HostCapabilities {
    * read from iPad Safari; false in the iOS app, which suppresses it natively
    * (M54, decisions.md 2026-12-08 "M50.5 §A"). */
   editMenu: boolean;
+  /** Element fullscreen exists. False in the iOS app, where `WKWebView` does
+   * not enable it: there the reader's fullscreen button and `f` turn on focus
+   * mode instead, which hides marks and changes no layout (M58). Absent from
+   * a server that predates M58, which is a desktop: read it as true. */
+  fullscreen?: boolean;
   providers: LLMProviderId[];
 }
 
@@ -34,6 +39,7 @@ export const DESKTOP_CAPABILITIES: HostCapabilities = {
   vault: true,
   vaultPicker: false,
   editMenu: true,
+  fullscreen: true,
   providers: ["anthropic", "openai-compatible", "claude-agent", "codex-cli"],
 };
 

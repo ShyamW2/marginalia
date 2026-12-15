@@ -10,7 +10,6 @@ import {
   useScene3DLayer,
   useScene3DLayerFade,
 } from "../scene3d/Scene3D.js";
-import { setDepartedBook } from "../scene3d/departedBook.js";
 import type { OpeningPose } from "../scene3d/openingPose.js";
 import { BookOpening3D } from "./BookOpening3D.js";
 import { capturePageSnapshot, snapshotInset } from "./pageSnapshot.js";
@@ -211,14 +210,26 @@ export function BookOpening({
   // than a second mounted room.
   useScene3DHold(use3D && pose ? pose.surface : null);
 
-  // And the held room must not go on drawing the book that has left it — this
-  // layer is drawing it now. Cleared on unmount, including the Escape path,
-  // which is what puts the book back on the desk you land on.
+  // The held room must not go on drawing the book that has left it. Since M59
+  // that is `BookOpening3D`'s job, not this component's: it claims the book in
+  // the frame it first draws it, and releases it when the canvas removes it
+  // (including the Escape path, which puts the book back on the desk you land
+  // on). A claim made here, at commit time, would hide the desk's copy before
+  // the opening had drawn its own (`departedBook.ts`).
+
+  // M59 "measure first": the opening's span in a recorded Timeline, from the
+  // overlay's mount to its last frame. The first frame the book draws is
+  // marked by `BookOpening3D`, and the spread's upload by `useSpreadTexture`.
   useEffect(() => {
-    if (!use3D) return;
-    setDepartedBook(resourceId);
-    return () => setDepartedBook(null);
-  }, [use3D, resourceId]);
+    performance.mark("marginalia:opening:start");
+    return () => {
+      try {
+        performance.measure("marginalia:opening", "marginalia:opening:start");
+      } catch {
+        // The start mark was cleared (a long session's buffer): nothing to name.
+      }
+    };
+  }, []);
 
   // The 3D sequence: one linear clock, because every term's own easing lives in
   // `openingGeometry.ts` where the overlapping ranges can share it.

@@ -7,8 +7,9 @@
  * 2026-12-10). When it does pan, the field is all that it reveals, and the quote
  * the reader is asking about scrolls off the top. So while a field inside the panel
  * has focus and the keyboard is up, the panel fits itself into the visible strip:
- * its height is capped to the strip (the message list is the part that shrinks,
- * `.messages` being the panel's only `min-height: 0` child), and it moves just far
+ * its height is capped to the strip (the body between the header and the
+ * composer is the part that shrinks, `.body` being the panel's only
+ * `min-height: 0` child, M58), and it moves just far
  * enough that its whole box, quote included, sits inside the strip.
  *
  * The visible strip comes from `visualViewport` (its `offsetTop` absorbs any pan

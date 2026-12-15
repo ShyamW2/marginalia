@@ -96,6 +96,10 @@ export interface PlatformCapabilities {
    * read from iPad Safari; false in the iOS app, which suppresses it natively
    * (M54, decisions.md 2026-12-08 "M50.5 §A"). */
   editMenu: boolean;
+  /** Element fullscreen exists (`requestFullscreen`). False in the iOS app:
+   * `WKWebView` does not enable it, so the reader's fullscreen control becomes
+   * focus mode there instead of a relayout with no fullscreen behind it (M58). */
+  fullscreen: boolean;
 }
 
 export interface Platform {

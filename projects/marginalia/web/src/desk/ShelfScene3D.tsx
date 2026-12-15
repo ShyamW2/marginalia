@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, type MutableRefObject, type RefObject } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { MathUtils, MeshStandardMaterial, type Group, type Mesh } from "three";
 import type { MotionValue } from "motion/react";
 import { Book3D } from "../scene3d/Book3D.js";
 import { CameraRig } from "../scene3d/CameraRig.js";
-import { useDepartedBook } from "../scene3d/departedBook.js";
+import { useDepartedVisibility } from "../scene3d/departedBook.js";
 import { FrontKeyLight } from "../scene3d/FrontKeyLight.js";
+import { requestShadowUpdate } from "../scene3d/shadowFrustum.js";
 import { shelfViewFrame, type ShelfSlot } from "./shelfLayout.js";
 import { useDeskThemeColors } from "./useDeskThemeColors.js";
 import { GRAIN_TILE_WIDTH, PLANK_TILE_HEIGHT, setWoodTiling } from "./woodTexture.js";
@@ -67,11 +68,6 @@ export function ShelfScene3D({
   deepest: number;
 }) {
   const originRef = useRef<Origin>({ x: 0, y: 0 });
-  // The book the opening has pulled out of this row, if any — the Desk's own
-  // arrangement, and `departedBook.ts` carries the reasoning. Without it a book
-  // that has left the shelf is still standing in it.
-  const departed = useDepartedBook();
-
   useFrame(() => {
     const rect = stripRef.current?.getBoundingClientRect();
     if (rect) {
@@ -88,11 +84,9 @@ export function ShelfScene3D({
           story, including why a second key light here is safe. */}
       <FrontKeyLight />
       <ShelfPlank stripRef={stripRef} originRef={originRef} baseline={baseline} deepest={deepest} />
-      {books
-        .filter((book) => book.slot.resourceId !== departed)
-        .map((book) => (
-          <ShelfBook3D key={book.slot.resourceId} book={book} originRef={originRef} baseline={baseline} />
-        ))}
+      {books.map((book) => (
+        <ShelfBook3D key={book.slot.resourceId} book={book} originRef={originRef} baseline={baseline} />
+      ))}
     </>
   );
 }
@@ -195,6 +189,13 @@ function ShelfBook3D({
   const groupRef = useRef<Group>(null!);
   const liftRef = useRef(0);
   const { slot } = book;
+  // Hidden, never unmounted, while the opening or the put-down draws it
+  // (M59, `departedBook.ts`). Its cast shadow goes and comes with it.
+  const gl = useThree((state) => state.gl);
+  useDepartedVisibility(slot.resourceId, (visible) => {
+    groupRef.current.visible = visible;
+    requestShadowUpdate(gl);
+  });
 
   useFrame((_state, delta) => {
     const group = groupRef.current;

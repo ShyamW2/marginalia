@@ -126,11 +126,18 @@ export function DeskPage({ overlayOpen = false }: DeskPageProps) {
 
   return (
     <div
-      className={
-        isDragging
-          ? `${styles.page} register-paper ${mode === "desk" ? styles.deskMode : ""} ${styles.dragging}`
-          : `${styles.page} register-paper ${mode === "desk" ? styles.deskMode : ""}`
-      }
+      className={[
+        styles.page,
+        "register-paper",
+        mode === "desk" ? styles.deskMode : "",
+        // M59: the shelf is a room the width of the window, like the Desk, so
+        // its title sits where the Desk's does. Centred in 1100px it sat 47px
+        // to the right on an 11" iPad and 206px on a 1512px Mac.
+        mode === "shelf" ? styles.shelfMode : "",
+        isDragging ? styles.dragging : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}

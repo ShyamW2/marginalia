@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Canvas, useFrame, type RootState } from "@react-three/fiber";
+import { Canvas, useFrame, useThree, type RootState } from "@react-three/fiber";
 import { NoToneMapping, type Group, type Material, type Mesh } from "three";
 import { useReducedMotion } from "motion/react";
 import { SceneLights } from "./SceneLights.js";
@@ -361,6 +361,11 @@ interface MaterialState {
   transparent: boolean;
 }
 
+/** How long a layer is on screen before its transparent variants are compiled
+ * (`FadingLayer`): past its own first frames, well before any opening can
+ * start its landing. */
+const WARM_TRANSPARENT_AFTER_MS = 600;
+
 /**
  * One layer's group, with an opacity of its own.
  *
@@ -381,6 +386,61 @@ function FadingLayer({ fade, children }: { fade: LayerFade | null; children: Rea
   const original = useRef(new Map<Material, MaterialState>());
   const applied = useRef(1);
   const startedAt = useRef<number | null>(null);
+  const gl = useThree((state) => state.gl);
+  const scene = useThree((state) => state.scene);
+  const camera = useThree((state) => state.camera);
+
+  // M59 "warm up", measured before it was written: the first frame of a fade
+  // flips `transparent` on every material in the layer. Each flip is a new
+  // program variant, and three links them synchronously inside the next
+  // `render`. Recorded on a Mac GPU, that was a 17ms `getProgramInfoLog` stall
+  // 85ms into the opening's landing (`ROOM_FADE_DELAY_MS`), the largest single
+  // frame cost in the opening (NOTES "M59"). The iPad's will not be smaller.
+  //
+  // So once a layer has been on screen for a moment, its transparent variants
+  // are compiled in idle time and handed straight back: `compile` against the
+  // real scene, so the lights and shadows in each program's key match the ones
+  // the fade will draw with. With `KHR_parallel_shader_compile` the link then
+  // finishes in the driver without blocking. Without it, it still finishes long
+  // before the landing asks for it. Programs are keyed by parameters, not by
+  // material, so a book that mounts later reuses one of these.
+  useEffect(() => {
+    let cancelled = false;
+    const warm = () => {
+      const group = groupRef.current;
+      if (cancelled || !group) return;
+      const flipped: Material[] = [];
+      group.traverseVisible((object) => {
+        const mesh = object as Mesh;
+        if (!mesh.material) return;
+        for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+          if (!material || material.transparent || original.current.has(material)) continue;
+          material.transparent = true;
+          material.needsUpdate = true;
+          flipped.push(material);
+        }
+      });
+      if (flipped.length === 0) return;
+      try {
+        gl.compile(group, camera, scene);
+      } finally {
+        for (const material of flipped) {
+          material.transparent = false;
+          material.needsUpdate = true;
+        }
+      }
+    };
+    const idle = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+      .requestIdleCallback;
+    const timer = window.setTimeout(() => {
+      if (idle) idle(warm, { timeout: 2000 });
+      else warm();
+    }, WARM_TRANSPARENT_AFTER_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [gl, scene, camera]);
 
   const write = useCallback((value: number) => {
     const group = groupRef.current;

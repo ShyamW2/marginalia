@@ -14,6 +14,7 @@ export interface HostCapabilities {
   vault: boolean;
   vaultPicker: boolean;
   editMenu: boolean;
+  fullscreen: boolean;
   providers: LLMProviderId[];
 }
 

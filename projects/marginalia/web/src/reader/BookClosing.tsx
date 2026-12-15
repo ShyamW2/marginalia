@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { animate, motion, useMotionValue, useReducedMotion } from "motion/react";
 import { useScene3DAvailable, useScene3DLayer } from "../scene3d/Scene3D.js";
-import { setDepartedBook } from "../scene3d/departedBook.js";
+import { claimDeparture } from "../scene3d/departedBook.js";
 import { clearPutDown, usePutDownRequest, type PutDownDestination, type PutDownSnapshot } from "../scene3d/putDown.js";
 import { BookOpening3D } from "./BookOpening3D.js";
 import { LANDING_EASE, LANDING_MS, openSequenceMs } from "./openingGeometry.js";
@@ -68,17 +68,19 @@ type Phase = "waiting" | "landing" | "settling" | "closing";
  * *arrived at*: by the time this component has anything to draw, `navigate
  * ("/")` has already run and the Desk is the live route, registering its own
  * "desk"/"shelf" layer for real. The only thing genuinely borrowed from the
- * opening's toolkit is `departedBook` (so the Desk doesn't draw the book
+ * opening's toolkit is `departedBook`'s claims (so the Desk doesn't draw the book
  * twice) and `useScene3DLayer` (to draw it in flight) — see NOTES.md "M33".
  */
 function BookClosing({ resourceId, title, snapshot, destination }: BookClosingProps) {
   const reducedMotion = Boolean(useReducedMotion());
   const scene3DAvailable = useScene3DAvailable();
 
-  useEffect(() => {
-    setDepartedBook(resourceId);
-    return () => setDepartedBook(null);
-  }, [resourceId]);
+  // The Desk's copy is hidden from the first paint: the bridge picture over the
+  // pane already *is* this book. Releasing it at unmount does not show the
+  // Desk's copy by itself. `BookOpening3D` holds its own claim until the canvas
+  // removes the closing book, so the copy comes back in that frame and no
+  // earlier (M59, `departedBook.ts`).
+  useLayoutEffect(() => claimDeparture(resourceId), [resourceId]);
 
   const [timedOut, setTimedOut] = useState(false);
   useEffect(() => {

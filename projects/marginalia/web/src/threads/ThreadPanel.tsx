@@ -30,7 +30,7 @@ import {
   updateHighlightPanelSize,
   updateHighlightTags,
 } from "../highlights/highlightMeta.js";
-import { clampPanelOffset, panelTiltDeg } from "./panelGeometry.js";
+import { clampPanelOffset, panelTiltDeg, untransformedPanelRect } from "./panelGeometry.js";
 import { keyboardLift, visibleStrip } from "./keyboardFit.js";
 import { renderMarkdown } from "./markdown.js";
 import { streamThread } from "./streamThread.js";
@@ -134,10 +134,13 @@ interface ThreadPanelProps {
   onPanelSizeChange: (highlightId: string, panelWidth: number, panelHeight: number) => void;
 }
 
-// M19.6: the panel's default rendered size (CSS `min(340px, calc(100% - 2rem))`
+// M19.6: the panel's default rendered size (CSS `min(24rem, calc(100% - 2rem))`
 // wide, content-driven tall) as a starting point for a resize drag — read live
 // off the DOM rather than duplicated as a second source of truth for "340".
 const DEFAULT_PANEL_MIN_WIDTH_PX = 220;
+// M58: how far a ±1.5° tilt carries a corner of a tall panel past its upright
+// box (measured: 5–6px at the bottom of an 834px-tall window).
+const PANEL_TILT_INSET_PX = 8;
 const DEFAULT_PANEL_MIN_HEIGHT_PX = 160;
 
 export function ThreadPanel({
@@ -197,8 +200,9 @@ export function ThreadPanel({
   const [size, setSize] = useState<{ width: number; height: number } | null>(
     panelWidth !== null && panelHeight !== null ? { width: panelWidth, height: panelHeight } : null,
   );
-  // M19.6 "the quote expands": collapsed by default (the existing 3-line
-  // clamp); clicking toggles it. Local, resets on remount — same
+  // M19.6 "the quote expands", M58 "opens collapsed to two lines": collapsed
+  // by default (the two-line clamp on `.quoteText`); a tap toggles it. Local,
+  // resets on remount — same
   // "no persistence needed" call as ReaderView's own expandedThread/
   // focusMode state.
   const [quoteExpanded, setQuoteExpanded] = useState(false);
@@ -254,13 +258,37 @@ export function ThreadPanel({
   // dx/dy that fit the panel's *previous* box can overflow its bounds once
   // the box changes size, so re-clamp back into view rather than trusting
   // whatever was last persisted.
+  //
+  // M58: measured on the untransformed box (`untransformedPanelRect` says why),
+  // so the answer is the same during the unfold as after it.
   function reclampPanelOffset() {
     const panelEl = panelRef.current;
     const boundsEl = appBoundsRef.current;
     if (!panelEl || !boundsEl) return;
+    const parentRect = (panelEl.offsetParent as HTMLElement | null)?.getBoundingClientRect();
+    const panelRect = untransformedPanelRect(
+      {
+        parentLeft: parentRect?.left ?? 0,
+        parentTop: parentRect?.top ?? 0,
+        offsetLeft: panelEl.offsetLeft,
+        offsetTop: panelEl.offsetTop,
+        offsetWidth: panelEl.offsetWidth,
+        offsetHeight: panelEl.offsetHeight,
+      },
+      dragX.get(),
+      dragY.get(),
+    );
+    // Inset by the tilt's reach (`untransformedPanelRect`), so the rotated
+    // corners land inside too, not just the upright box.
+    const bounds = boundsEl.getBoundingClientRect();
     const clamped = clampPanelOffset(
-      panelEl.getBoundingClientRect(),
-      boundsEl.getBoundingClientRect(),
+      panelRect,
+      {
+        left: bounds.left + PANEL_TILT_INSET_PX,
+        right: bounds.right - PANEL_TILT_INSET_PX,
+        top: bounds.top + PANEL_TILT_INSET_PX,
+        bottom: bounds.bottom - PANEL_TILT_INSET_PX,
+      },
       dragX.get(),
       dragY.get(),
     );
@@ -278,6 +306,24 @@ export function ThreadPanel({
     // different margin setting, a narrower window — can overflow the
     // *current* stage, so clamp back into view once, on open.
     reclampPanelOffset();
+    // M58: and again whenever the window or the visual viewport changes size.
+    // The bounds can shrink under an open panel (a window resized, a split
+    // view, the iPad rotated), and the first measure can run before WebKit has
+    // settled the layout it opened into. A panel that has been pushed out is
+    // pulled back in, so its header is always there to drag.
+    const viewport = window.visualViewport;
+    let frame = 0;
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(reclampPanelOffset);
+    };
+    window.addEventListener("resize", schedule);
+    viewport?.addEventListener("resize", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", schedule);
+      viewport?.removeEventListener("resize", schedule);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -326,12 +372,27 @@ export function ThreadPanel({
         return;
       }
       const maxHeight = Math.round(strip.bottom - strip.top);
+      // The lift is measured from the untransformed box too, and for the same
+      // reason as the clamp: the keyboard can rise while the panel is still
+      // unfolding.
       // Cap first, so the height measured is the capped one; the render that
       // follows sets the same value through the style prop.
       panel.style.maxHeight = `${maxHeight}px`;
-      const rect = panel.getBoundingClientRect();
+      const parentRect = (panel.offsetParent as HTMLElement | null)?.getBoundingClientRect();
+      const rect = untransformedPanelRect(
+        {
+          parentLeft: parentRect?.left ?? 0,
+          parentTop: parentRect?.top ?? 0,
+          offsetLeft: panel.offsetLeft,
+          offsetTop: panel.offsetTop,
+          offsetWidth: panel.offsetWidth,
+          offsetHeight: panel.offsetHeight,
+        },
+        dragX.get(),
+        dragY.get(),
+      );
       setKeyboardFit((prev) => {
-        const lift = Math.round(keyboardLift(rect.top - (prev?.lift ?? 0), rect.height, strip));
+        const lift = Math.round(keyboardLift(rect.top - (prev?.lift ?? 0), rect.bottom - rect.top, strip));
         return prev && prev.lift === lift && prev.maxHeight === maxHeight ? prev : { lift, maxHeight };
       });
     };
@@ -379,6 +440,14 @@ export function ThreadPanel({
   // click handler below skips the toggle whenever this pointerdown's own
   // gesture actually moved.
   function handleQuotePointerDown(event: React.PointerEvent<HTMLButtonElement>) {
+    // M58: every gesture starts clean. The flag used to be cleared only by the
+    // click that follows a drag, and a touch drag often ends with no click at
+    // all, so the *next* plain tap was swallowed and the quote seemed not to
+    // expand.
+    quoteDraggedRef.current = false;
+    // An expanded quote scrolls under a finger (`.quoteExpanded`): there a
+    // touch is a scroll, and the panel is dragged by the rest of the header.
+    if (quoteExpanded && event.pointerType === "touch") return;
     const startX = event.clientX;
     const startY = event.clientY;
     const DRAG_THRESHOLD_PX = 4;
@@ -765,7 +834,7 @@ export function ThreadPanel({
         rotate: tiltDeg,
         transformPerspective: 900,
         // M19.6 "annotations are resizable": explicit pixel dimensions once
-        // resized, overriding the default `min(340px, ...)` width and
+        // resized, overriding the default `min(24rem, ...)` width and
         // `max-height: calc(100% - 2rem)` cap (relative to the *stage*,
         // narrower than the roam bounds this can now resize into) —
         // undefined/"none" let those CSS defaults show through until then.
@@ -823,7 +892,11 @@ export function ThreadPanel({
           onPointerDown={handleQuotePointerDown}
           onClick={handleQuoteClick}
         >
-          &ldquo;{currentAnchor?.exact ?? highlightExact}&rdquo;
+          {/* The clamp lives on a span, not the button: WebKit does not
+              apply `-webkit-line-clamp` to a <button>'s own box (M58). */}
+          <span className={styles.quoteText}>
+            &ldquo;{currentAnchor?.exact ?? highlightExact}&rdquo;
+          </span>
         </button>
         {/* M35 §D4: only a thread with more than one anchor gets a stepper —
             the common single-quote case looks exactly as it did before. */}
@@ -849,128 +922,134 @@ export function ThreadPanel({
         <IconButton icon="×" label="Collapse thread" size="sm" className={styles.closeButton} onClick={onClose} />
       </div>
 
-      <div className={styles.metaRow}>
-        <div className={styles.metaLeft}>
-          <ImportanceStars value={highlightImportance} onChange={handleImportanceChange} size="small" />
-          <TagEditor tags={tags} onChange={handleTagsChange} />
-        </div>
-        {/* M30 E2: "delete from where you are" — the panel already carries
-            everything handleDeleteHighlight needs, so this is one more prop
-            through the same seam rather than new logic (TASKS.md). */}
-        <IconButton
-          icon={<TrashIcon size={16} />}
-          label="Delete this highlight"
-          size="sm"
-          variant="ghost"
-          className={styles.deleteButton}
-          onClick={onDelete}
-        />
-      </div>
-      {/* M35 §G4. M56 (device feedback): shown on every open annotation,
-          a bare highlight included. Gating it on a thread or a note hid it
-          exactly where the operator went looking for it, and a bare
-          highlight is a fine first quote (`handleStartAddQuotes` creates the
-          thread). Its own row, not squeezed into metaRow's left group — that
-          row already fights ImportanceStars and TagEditor for width against
-          the delete button at panel-minimum widths (found live 2026-09-01). */}
-      {onAddQuotes && (
-        <div className={styles.addQuotesRow}>
-          <Button variant="outline" size="sm" className={styles.addQuotesButton} onClick={onAddQuotes}>
-            Add additional quotes
-          </Button>
-        </div>
-      )}
-
-      <div className={styles.noteSection}>
-        <div className={styles.noteHeader}>
-          <span className={styles.noteLabel}>Note</span>
-          <span className={styles.noteStatus}>
-            {noteSaveState === "saving" ? "Saving…" : noteSaveState === "saved" ? "Saved" : ""}
-          </span>
-        </div>
-        <textarea
-          className={styles.noteTextarea}
-          placeholder="Your own note on this passage…"
-          value={noteDraft}
-          onChange={(e) => handleNoteChange(e.target.value)}
-          rows={2}
-        />
-      </div>
-
-      <div className={styles.messages} ref={scrollRef}>
-        {loadingHistory && <div className={styles.hint}>Loading…</div>}
-        {messages.map((message) => (
-          <div
-            key={message.id}
-            className={message.role === "user" ? styles.userMessage : styles.assistantMessage}
-          >
-            {message.role === "user"
-              ? displayableQuestion(message.content)
-              : renderMarkdown(message.content)}
-            {message.role === "assistant" && message.contextNote && (
-              <div className={styles.contextNote}>{message.contextNote}</div>
-            )}
-            {message.role === "assistant" && contextUsageByMessageId[message.id] && (
-              <div className={styles.contextUsage}>
-                {formatContextUsage(contextUsageByMessageId[message.id])}
-              </div>
-            )}
-            {message.role === "assistant" && message.contextDepth && (
-              <div className={styles.contextUsage}>
-                {message.contextDepth === "digest"
-                  ? `context: digest${
-                      message.contextChapters.length > 0
-                        ? ` (chapters ${message.contextChapters.join(", ")})`
-                        : " (no chapters digested yet)"
-                    }${
-                      message.contextThematicChapters.length > 0
-                        ? ` · thematic ${message.contextThematicChapters.join(", ")}`
-                        : ""
-                    }`
-                  : `context: ${message.contextDepth}`}
-                {message.contextMasked !== null &&
-                  ` · Lookahead ${message.contextMasked ? "off" : "on"}`}
-              </div>
-            )}
-            {message.role === "assistant" && message.provenance && (
-              <div className={styles.provenance}>{formatProvenance(message.provenance)}</div>
-            )}
+      {/* M58: one scrolling body between the header and the composer. When the
+          panel's height is capped (the keyboard is up, or the window is small)
+          the meta row, the note and the conversation scroll as one piece,
+          while the quote's first lines and the composer stay in view. */}
+      <div className={styles.body} ref={scrollRef}>
+        <div className={styles.metaRow}>
+          <div className={styles.metaLeft}>
+            <ImportanceStars value={highlightImportance} onChange={handleImportanceChange} size="small" />
+            <TagEditor tags={tags} onChange={handleTagsChange} />
           </div>
-        ))}
-        {isStreaming && (
-          <div className={styles.assistantMessage}>
-            {streamingText.length > 0 ? renderMarkdown(streamingText) : (
-              <span className={styles.thinking}>Thinking…</span>
-            )}
+          {/* M30 E2: "delete from where you are" — the panel already carries
+              everything handleDeleteHighlight needs, so this is one more prop
+              through the same seam rather than new logic (TASKS.md). */}
+          <IconButton
+            icon={<TrashIcon size={16} />}
+            label="Delete this highlight"
+            size="sm"
+            variant="ghost"
+            className={styles.deleteButton}
+            onClick={onDelete}
+          />
+        </div>
+        {/* M35 §G4. M56 (device feedback): shown on every open annotation,
+            a bare highlight included. Gating it on a thread or a note hid it
+            exactly where the operator went looking for it, and a bare
+            highlight is a fine first quote (`handleStartAddQuotes` creates the
+            thread). Its own row, not squeezed into metaRow's left group — that
+            row already fights ImportanceStars and TagEditor for width against
+            the delete button at panel-minimum widths (found live 2026-09-01). */}
+        {onAddQuotes && (
+          <div className={styles.addQuotesRow}>
+            <Button variant="outline" size="sm" className={styles.addQuotesButton} onClick={onAddQuotes}>
+              Add additional quotes
+            </Button>
           </div>
         )}
-        {error && (
-          <div className={styles.errorBox}>
-            {error === "provider_unconfigured" ? (
-              <>
-                No LLM provider configured.{" "}
-                <Link
-                  to="/settings"
-                  state={{ background: location }}
-                  onClick={(event) => {
-                    setPendingOverlayOrigin(captureOverlayOrigin(event.currentTarget));
-                    onClose();
-                  }}
-                >
-                  Configure one in Settings
-                </Link>
-                .
-              </>
-            ) : (
-              <>
-                {error}{" "}
-                <Button variant="danger" size="sm" className={styles.retryButton} onClick={handleRetry}>
-                  Retry
-                </Button>
-              </>
-            )}
+
+        <div className={styles.noteSection}>
+          <div className={styles.noteHeader}>
+            <span className={styles.noteLabel}>Note</span>
+            <span className={styles.noteStatus}>
+              {noteSaveState === "saving" ? "Saving…" : noteSaveState === "saved" ? "Saved" : ""}
+            </span>
           </div>
-        )}
+          <textarea
+            className={styles.noteTextarea}
+            placeholder="Your own note on this passage…"
+            value={noteDraft}
+            onChange={(e) => handleNoteChange(e.target.value)}
+            rows={2}
+          />
+        </div>
+
+        <div className={styles.messages}>
+          {loadingHistory && <div className={styles.hint}>Loading…</div>}
+          {messages.map((message) => (
+            <div
+              key={message.id}
+              className={message.role === "user" ? styles.userMessage : styles.assistantMessage}
+            >
+              {message.role === "user"
+                ? displayableQuestion(message.content)
+                : renderMarkdown(message.content)}
+              {message.role === "assistant" && message.contextNote && (
+                <div className={styles.contextNote}>{message.contextNote}</div>
+              )}
+              {message.role === "assistant" && contextUsageByMessageId[message.id] && (
+                <div className={styles.contextUsage}>
+                  {formatContextUsage(contextUsageByMessageId[message.id])}
+                </div>
+              )}
+              {message.role === "assistant" && message.contextDepth && (
+                <div className={styles.contextUsage}>
+                  {message.contextDepth === "digest"
+                    ? `context: digest${
+                        message.contextChapters.length > 0
+                          ? ` (chapters ${message.contextChapters.join(", ")})`
+                          : " (no chapters digested yet)"
+                      }${
+                        message.contextThematicChapters.length > 0
+                          ? ` · thematic ${message.contextThematicChapters.join(", ")}`
+                          : ""
+                      }`
+                    : `context: ${message.contextDepth}`}
+                  {message.contextMasked !== null &&
+                    ` · Lookahead ${message.contextMasked ? "off" : "on"}`}
+                </div>
+              )}
+              {message.role === "assistant" && message.provenance && (
+                <div className={styles.provenance}>{formatProvenance(message.provenance)}</div>
+              )}
+            </div>
+          ))}
+          {isStreaming && (
+            <div className={styles.assistantMessage}>
+              {streamingText.length > 0 ? renderMarkdown(streamingText) : (
+                <span className={styles.thinking}>Thinking…</span>
+              )}
+            </div>
+          )}
+          {error && (
+            <div className={styles.errorBox}>
+              {error === "provider_unconfigured" ? (
+                <>
+                  No LLM provider configured.{" "}
+                  <Link
+                    to="/settings"
+                    state={{ background: location }}
+                    onClick={(event) => {
+                      setPendingOverlayOrigin(captureOverlayOrigin(event.currentTarget));
+                      onClose();
+                    }}
+                  >
+                    Configure one in Settings
+                  </Link>
+                  .
+                </>
+              ) : (
+                <>
+                  {error}{" "}
+                  <Button variant="danger" size="sm" className={styles.retryButton} onClick={handleRetry}>
+                    Retry
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {providerConfigured ? (

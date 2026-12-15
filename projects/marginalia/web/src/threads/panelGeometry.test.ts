@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampPanelOffset, panelTiltDeg } from "./panelGeometry.js";
+import { clampPanelOffset, panelTiltDeg, untransformedPanelRect } from "./panelGeometry.js";
 
 describe("panelTiltDeg", () => {
   it("is deterministic for the same highlight id", () => {
@@ -34,5 +34,21 @@ describe("clampPanelOffset", () => {
     const panelRect = { left: -20, right: 100, top: -30, bottom: 100 };
     const result = clampPanelOffset(panelRect, stageRect, -10, -10);
     expect(result).toEqual({ dx: 10, dy: 20 });
+  });
+});
+
+describe("untransformedPanelRect (M58)", () => {
+  const layout = { parentLeft: 100, parentTop: 50, offsetLeft: 400, offsetTop: 500, offsetWidth: 380, offsetHeight: 420 };
+
+  it("places the layout box plus the drag offset", () => {
+    expect(untransformedPanelRect(layout, -20, 10)).toEqual({ left: 480, top: 560, right: 860, bottom: 980 });
+  });
+
+  it("lets the mount clamp see the full unfolded height, not the 6% the fold starts at", () => {
+    const bounds = { left: 0, right: 1194, top: 0, bottom: 834 };
+    const rect = untransformedPanelRect(layout, 0, 0);
+    // Folded, the measured box would be 420 * 0.06 ≈ 25px tall at top 550, inside
+    // the bounds, and no clamp would run. Unfolded it reaches 970.
+    expect(clampPanelOffset(rect, bounds, 0, 0)).toEqual({ dx: 0, dy: 834 - 970 });
   });
 });

@@ -150,6 +150,7 @@ import {
   type TouchGestureCallbacks,
   type TouchGestureState,
 } from "./touchGesture.js";
+import { useDepartureScrub } from "./useDepartureScrub.js";
 import { useFullscreenChrome } from "./useFullscreenChrome.js";
 import { useReaderPaneWidth } from "./useReaderPaneWidth.js";
 import { useReaderStripLayout } from "./useReaderStripLayout.js";
@@ -487,6 +488,12 @@ export function ReaderView({
   // sits where it was before M54, never under a menu.
   const hostEditMenuRef = useRef(true);
   hostEditMenuRef.current = host?.editMenu ?? true;
+  // M58: real fullscreen only where the host has it, and only once it has said
+  // so. An older server leaves the field out, and that server is a desktop.
+  // Read through a ref by the iframe's keydown, which is bound once per section.
+  const hostFullscreen = host ? host.fullscreen !== false : false;
+  const hostFullscreenRef = useRef(hostFullscreen);
+  hostFullscreenRef.current = hostFullscreen;
   const openSettingsToLLM = useOpenSettings("llm");
   const reducedMotion = useReducedMotion();
   // M24.7 §C, redone 2026-08-24: the strip's own row-count switch, and the
@@ -1239,8 +1246,12 @@ export function ReaderView({
   // unresponsive Escape/button press. `BookClosing.tsx`'s bridge tolerates
   // the picture arriving a beat late — the same "a null result just means
   // blank paper" fallback `BookOpening.tsx`'s own capture already leans on.
+  //
+  // M59: the scrubbed touch departure hands over the capture it started when
+  // the swipe was declared, and the pane's rect is measured where the finger
+  // left it, so the put-down continues from there (`useDepartureScrub`).
   const startPutDown = useCallback(
-    (forcedMode?: DeskViewMode) => {
+    (forcedMode?: DeskViewMode, precaptured?: Promise<string | null>) => {
       if (forcedMode) emitDeskViewMode(forcedMode);
       const mode = forcedMode ?? loadDeskViewMode();
       const stageEl = stageRef.current;
@@ -1254,11 +1265,24 @@ export function ReaderView({
         paneAspect: rect.height > 0 ? rect.width / rect.height : null,
         spreadInset: snapshotInset(stageEl),
       });
-      void capturePageSnapshot(stageEl).then((image) => reportPutDownSnapshotImage(resourceId, image));
+      void (precaptured ?? capturePageSnapshot(stageEl)).then((image) =>
+        reportPutDownSnapshotImage(resourceId, image),
+      );
       navigate("/");
     },
     [resourceId, resourceTitle, navigate],
   );
+
+  // M59: the downward swipe scrubs the close (`useDepartureScrub`). One
+  // instance serves both touch attachment points.
+  const beginDeparture = useDepartureScrub({
+    stageRef,
+    wrapperRef,
+    getPageHeight: () => pageClipRef.current?.getBoundingClientRect().height ?? 0,
+    reducedMotion: () => Boolean(reducedMotion),
+    canDepart: () => !hasLiveSelection() && !isEditingSomewhere() && !gestureActiveRef.current,
+    onCommit: (capture) => startPutDown(undefined, capture ?? undefined),
+  });
 
   // M19.7: the reader's shortcuts, as discrete handlers the shared registry
   // (useShortcuts) can dispatch by key — replacing the single monolithic
@@ -1360,6 +1384,16 @@ export function ReaderView({
     else playerRef.current.skipSentence(1);
   }, []);
 
+  // M58: the fullscreen control. Where the host has no element fullscreen (the
+  // iOS app's WKWebView), the button and `f` turn on focus mode instead: it
+  // hides the marks and changes no layout. The in-page fullscreen relayout ran
+  // there with no fullscreen behind it, and it is the leading suspect for the
+  // crash on the iPad (TASKS.md M58).
+  const handleFullscreenControl = useCallback(() => {
+    if (hostFullscreenRef.current) toggleFullscreen();
+    else handleFocusModeShortcut();
+  }, [toggleFullscreen, handleFocusModeShortcut]);
+
   useShortcuts([
     { key: SHORTCUT_KEYS.skipSentencePrev, shift: true, handler: handleSkipSentencePrevShortcut },
     { key: SHORTCUT_KEYS.skipSentenceNext, shift: true, handler: handleSkipSentenceNextShortcut },
@@ -1370,7 +1404,7 @@ export function ReaderView({
     { key: SHORTCUT_KEYS.nextChapter, handler: handleChapterNextShortcut },
     { key: SHORTCUT_KEYS.escape, handler: handleEscapeShortcut },
     { key: SHORTCUT_KEYS.focusMode, shift: false, handler: handleFocusModeShortcut },
-    { key: SHORTCUT_KEYS.fullscreen, shift: false, handler: toggleFullscreen },
+    { key: SHORTCUT_KEYS.fullscreen, shift: false, handler: handleFullscreenControl },
     { key: SHORTCUT_KEYS.find, meta: true, handler: handleFindShortcut, allowWhileTyping: true },
   ]);
 
@@ -1721,10 +1755,7 @@ export function ReaderView({
       // `.stage` is the parent document: it outlives any iframe swap.
       canTrackTurn: () => true,
       onCommitTurn: (direction) => turnPageRef.current(direction),
-      onCommitDeparture: () => {
-        if (hasLiveSelection() || isEditingSomewhere() || gestureActiveRef.current) return;
-        navigate("/");
-      },
+      beginDeparture,
       onTap: () => {
         if (fullscreenModeRef.current) wakePebble();
       },
@@ -2453,8 +2484,9 @@ export function ReaderView({
     ) {
       // M24.7 §G: fullscreen is plain "f" now (decisions.md 2026-08-22) —
       // a different axis from focus mode ("n"), hiding different things
-      // and composing independently.
-      toggleFullscreen();
+      // and composing independently. M58: except where the host has no
+      // fullscreen, where it is focus mode.
+      handleFullscreenControl();
     } else if (
       event.key.toLowerCase() === "n" &&
       !event.metaKey &&
@@ -2530,10 +2562,7 @@ export function ReaderView({
         isOuterEdge: isAtOuterPageEdge,
         canTrackTurn: (direction) => !turnLeavesSection(direction),
         onCommitTurn: (direction) => turnPageRef.current(direction),
-        onCommitDeparture: () => {
-          if (hasLiveSelection() || isEditingSomewhere() || gestureActiveRef.current) return;
-          startPutDown();
-        },
+        beginDeparture,
         onTap: () => {
           if (fullscreenModeRef.current) wakePebble();
         },
@@ -4674,18 +4703,25 @@ export function ReaderView({
             onPointerDown={handlePaneResizePointerDown}
           />
         </div>
-        {!focusMode && (
-          <div className={fullscreenMode ? styles.marginRailFaint : undefined}>
-            <MarginRail
-              highlights={highlights}
-              currentSpineIndex={currentSpineIndex}
-              unanchoredIds={unanchoredIds}
-              onNavigate={handleNavigateToHighlight}
-              onDelete={handleDeleteHighlight}
-              onOpenThread={handleOpenThread}
-            />
-          </div>
-        )}
+        {/* M58: focus mode hides the rail but keeps its space. Unmounting it
+            widened the stage by the rail's width and repaginated the book, and
+            focus mode is what the fullscreen control becomes on a host without
+            fullscreen, where that relayout is the thing being avoided. */}
+        <div
+          className={focusMode ? styles.marginRailHidden : fullscreenMode ? styles.marginRailFaint : undefined}
+          aria-hidden={focusMode || undefined}
+          // React 18's types lack `inert`; as a plain attribute it reaches the DOM.
+          {...(focusMode ? { inert: "" } : {})}
+        >
+          <MarginRail
+            highlights={highlights}
+            currentSpineIndex={currentSpineIndex}
+            unanchoredIds={unanchoredIds}
+            onNavigate={handleNavigateToHighlight}
+            onDelete={handleDeleteHighlight}
+            onOpenThread={handleOpenThread}
+          />
+        </div>
         {/* M24.7 §G: the vignette that "holds the eye on the column" —
             aria-hidden, pointer-events: none, purely a framing wash. Lives
             over the stage rather than the whole viewport so it frames the
@@ -4838,9 +4874,9 @@ export function ReaderView({
             )}
             <IconButton
               icon={<FullscreenIcon />}
-              label="Fullscreen"
-              pressed={false}
-              onClick={toggleFullscreen}
+              label={hostFullscreen ? "Fullscreen" : focusMode ? "Show notes" : "Hide notes"}
+              pressed={hostFullscreen ? false : focusMode}
+              onClick={handleFullscreenControl}
             />
           </div>
         </div>

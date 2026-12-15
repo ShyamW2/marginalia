@@ -25,6 +25,13 @@
     var(--desk-floor);
 }
 
+/* M59: the Desk and the Shelf are both rooms the width of the window, and
+   their titles share one position. The list stays centred: it is a page of
+   rows, not a room. */
+.shelfMode {
+  max-width: none;
+}
+
 /* Above the canvas (a fixed `z-index: 0` layer that paints over the page), so
    the heading and the upload rows stay readable over the 3D floor — settled
    decision 14c's layering contract. */

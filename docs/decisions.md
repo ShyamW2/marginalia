@@ -6590,3 +6590,30 @@ banner would still be over the text wherever it was left. While the mode is on, 
 controls slide out and the banner takes their slot. In fullscreen it is portaled to `<body>` at
 z 970, between the turning page (960) and a modal (1000). The link-quote row in
 ReaderView.module.css's z-table is gone, because the banner no longer lives in `.stage`.
+
+## 2026-12-15 — M58/M59: focus mode keeps the layout; the shelf is a full-width room; a departed book is claimed
+
+**Focus mode hides the margin rail; it no longer removes it.** M58 turns the fullscreen control
+into focus mode on a host with no element fullscreen (the iOS app), so the reader gets a lighter
+mode with no relayout. The relayout is the leading suspect for the iPad crash. Focus mode was not
+in fact layout-neutral: it unmounted the rail, which widened the stage by the rail's width
+(1118 → 1162px at 1194) and repaginated the book. The rail is now `visibility: hidden` and inert
+in focus mode, so its space stays. On the desktop `n` changes nothing but that: the page no longer
+grows by ~44px when the notes are hidden. The trade is a slightly narrower clean page for a mode
+that never repaginates, and the second is what "focus" should mean.
+
+**The shelf takes the Desk's full-width page.** M59 wanted the two titles at one position. They
+differed because the Desk's page was full width and the shelf's was centred in 1100px. The shelf
+is a room, like the Desk, so it gets the room's width. The list keeps the centred column: it is a
+page of rows, and settled decision 15's accessibility floor is unaffected. The switch between
+Desk and shelf (camera move or crossfade) is *not* decided here. Either needs a seam decision: two
+cameras on one canvas, or a second caller of `useScene3DFade`. It waits for the design screen
+TASKS M59 names.
+
+**A book off its surface is claimed by what draws it.** `departedBook` was one id set from a DOM
+effect, and surfaces unmounted their copy. It is now a set of claims: the 3D copy claims in its
+first frame and releases when the canvas removes it, the put-down also claims from its mount,
+and surface copies are hidden, never unmounted, by a synchronous listener. This is settled
+decision 14's "object permanence is a property of the handoff" made literal: one state change,
+in the frame that draws. `useDepartedBook` (the React subscription) is gone, because a React
+re-render cannot be tied to a frame.

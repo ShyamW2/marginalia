@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
-import type { Group } from "three";
+import { DataTexture, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace, type Group } from "three";
 import type { MotionValue } from "motion/react";
 import { Book3D } from "../scene3d/Book3D.js";
 import { CameraRig } from "../scene3d/CameraRig.js";
@@ -9,6 +9,7 @@ import { useThemeColor } from "../scene3d/useThemeColor.js";
 import { DESK_CAMERA_UP, deskViewFrame } from "../desk/deskDepthMath.js";
 import { shelfViewFrame } from "../desk/shelfLayout.js";
 import type { OpeningPose } from "../scene3d/openingPose.js";
+import { useDepartureClaim } from "../scene3d/departedBook.js";
 import {
   flattenTowardPane,
   landingStep,
@@ -91,14 +92,54 @@ export function BookOpening3D({
   const poseRef = useRef<Group>(null!);
   const bookRef = useRef<Group>(null!);
   const { size } = useThree();
+  const gl = useThree((state) => state.gl);
+  const scene = useThree((state) => state.scene);
+  const camera = useThree((state) => state.camera);
+
+  // M59 "warm up", measured: the printed spread is drawn with an unlit, mapped
+  // material (`Book3D`'s `pageMaterials`), a program nothing on the Desk or the
+  // shelf uses. Its link landed in the frame the page first appeared (3–10ms on
+  // a Mac GPU). Compiled here instead, at the first frame after mount. The
+  // spread arrives over a second later, by which time the link has finished.
+  // A 1×1 sRGB stand-in has the same program key as the real capture.
+  useEffect(() => {
+    const texture = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    texture.colorSpace = SRGBColorSpace;
+    texture.needsUpdate = true;
+    const material = new MeshBasicMaterial({ map: texture });
+    const geometry = new PlaneGeometry(1, 1);
+    const probe = new Mesh(geometry, material);
+    const frame = requestAnimationFrame(() => gl.compile(probe, camera, scene));
+    return () => {
+      cancelAnimationFrame(frame);
+      geometry.dispose();
+      material.dispose();
+      texture.dispose();
+    };
+  }, [gl, scene, camera]);
   const paper = useThemeColor("--color-bg", PAPER_FALLBACK);
   // The front board's angle is a prop, not a ref write: it drives geometry
   // three.js rebuilds through React, so it goes through state at whatever rate
   // the frame loop sets it. Quantized to keep that at a few dozen distinct
   // values rather than one per frame.
   const [openProgress, setOpenProgress] = useState(0);
+  // M59: this copy takes the book off its surface in the frame it first draws,
+  // and gives it back in the commit that removes it (`departedBook.ts`). The
+  // surface's copy is hidden by a synchronous listener, so the two are never
+  // both on screen and never both absent.
+  const claimDeparture = useDepartureClaim(resourceId);
+
+  const firstFrameRef = useRef(true);
 
   useFrame(() => {
+    claimDeparture();
+    if (firstFrameRef.current) {
+      firstFrameRef.current = false;
+      // M59 "measure first": names this frame in Web Inspector's Timelines
+      // (and Chromium's performance panel) in any build, so a recorded opening
+      // or put-down shows where its first frame sits.
+      performance.mark("marginalia:book3d:first-frame");
+    }
     const step = currentStep(
       progress.get(),
       landing.get(),

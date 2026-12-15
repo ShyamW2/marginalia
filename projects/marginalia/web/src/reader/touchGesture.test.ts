@@ -18,6 +18,7 @@ function touches(...pts: Pt[]): TouchList {
 
 function setup(overrides: Partial<TouchGestureCallbacks> = {}) {
   const drag = { move: vi.fn(), end: vi.fn(), cancel: vi.fn() };
+  const departure = { move: vi.fn(), end: vi.fn(), cancel: vi.fn() };
   const callbacks: TouchGestureCallbacks = {
     hasLiveSelection: () => false,
     allowTurnGestures: () => true,
@@ -32,14 +33,14 @@ function setup(overrides: Partial<TouchGestureCallbacks> = {}) {
     isOuterEdge: () => false,
     canTrackTurn: () => true,
     onCommitTurn: vi.fn(),
-    onCommitDeparture: vi.fn(),
+    beginDeparture: vi.fn(() => departure),
     onTap: vi.fn(),
     onPinchPreview: vi.fn(),
     onPinchCommit: vi.fn(),
     onPinchEnd: vi.fn(),
     ...overrides,
   };
-  return { state: freshTouchGestureState(), callbacks, drag };
+  return { state: freshTouchGestureState(), callbacks, drag, departure };
 }
 
 describe("touch state machine (M31 C, M50.5 B3)", () => {
@@ -124,13 +125,57 @@ describe("touch state machine (M31 C, M50.5 B3)", () => {
     expect(drag.end).not.toHaveBeenCalled();
   });
 
-  it("a long vertical drag departs, and never starts a turn (C9)", () => {
-    const { state, callbacks } = setup();
+  it("a steep downward drag scrubs the close, and never starts a turn (C9, M59)", () => {
+    const { state, callbacks, departure } = setup();
     handleTouchStart(state, touches({ x: 400, y: 100 }), callbacks);
     handleTouchMove(state, touches({ x: 405, y: 200 }), callbacks);
+    expect(callbacks.beginDeparture).toHaveBeenCalledWith({ x: 400, y: 100 });
+    expect(departure.move).toHaveBeenLastCalledWith(405, 200);
+    // Back up, then down again: every move goes to the scrub.
+    handleTouchMove(state, touches({ x: 405, y: 120 }), callbacks);
     handleTouchMove(state, touches({ x: 410, y: 420 }), callbacks);
-    expect(callbacks.onCommitDeparture).toHaveBeenCalledOnce();
+    expect(departure.move).toHaveBeenLastCalledWith(410, 420);
+    expect(departure.end).not.toHaveBeenCalled();
+    handleTouchEnd(state, callbacks);
+    expect(departure.end).toHaveBeenCalledOnce();
     expect(callbacks.beginDrag).not.toHaveBeenCalled();
+    expect(callbacks.onTap).not.toHaveBeenCalled();
+  });
+
+  it("a short downward drag is not a departure yet", () => {
+    const { state, callbacks } = setup();
+    handleTouchStart(state, touches({ x: 400, y: 100 }), callbacks);
+    handleTouchMove(state, touches({ x: 401, y: 118 }), callbacks);
+    expect(callbacks.beginDeparture).not.toHaveBeenCalled();
+  });
+
+  it("an upward drag never departs", () => {
+    const { state, callbacks } = setup();
+    handleTouchStart(state, touches({ x: 400, y: 500 }), callbacks);
+    handleTouchMove(state, touches({ x: 400, y: 300 }), callbacks);
+    expect(callbacks.beginDeparture).not.toHaveBeenCalled();
+  });
+
+  it("no departure while a field is being edited", () => {
+    const { state, callbacks } = setup({ isEditingSomewhere: () => true });
+    handleTouchStart(state, touches({ x: 400, y: 100 }), callbacks);
+    handleTouchMove(state, touches({ x: 400, y: 300 }), callbacks);
+    expect(callbacks.beginDeparture).not.toHaveBeenCalled();
+  });
+
+  it("a second finger or a system cancel reopens a scrubbed close", () => {
+    const first = setup();
+    handleTouchStart(first.state, touches({ x: 400, y: 100 }), first.callbacks);
+    handleTouchMove(first.state, touches({ x: 400, y: 200 }), first.callbacks);
+    handleTouchStart(first.state, touches({ id: 0, x: 400, y: 200 }, { id: 1, x: 600, y: 300 }), first.callbacks);
+    expect(first.departure.cancel).toHaveBeenCalledOnce();
+
+    const second = setup();
+    handleTouchStart(second.state, touches({ x: 400, y: 100 }), second.callbacks);
+    handleTouchMove(second.state, touches({ x: 400, y: 200 }), second.callbacks);
+    handleTouchCancel(second.state, second.callbacks);
+    expect(second.departure.cancel).toHaveBeenCalledOnce();
+    expect(second.departure.end).not.toHaveBeenCalled();
   });
 
   it("a system cancel during a drag lets the page fall back", () => {

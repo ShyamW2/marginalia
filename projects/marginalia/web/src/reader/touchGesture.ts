@@ -10,9 +10,18 @@ import {
   DECLARE_TOUCH_DRAG_PX,
   DECLARE_TOUCH_EDGE_PX,
   declaredTurnDirection,
-  isDepartureSwipe,
   pinchFontScale,
 } from "./readerGeometry.js";
+import { declaredDeparture } from "./departureScrub.js";
+
+/** M59: a departure the finger is scrubbing, from its declaration to release.
+ * The same shape as the turn's `GrabDrag`: points are viewport px, and release
+ * decides close or reopen. */
+export interface DepartureDrag {
+  move: (viewportX: number, viewportY: number) => void;
+  end: () => void;
+  cancel: () => void;
+}
 
 /**
  * M31 C: one touch state machine, wired up at two independent attachment
@@ -69,6 +78,9 @@ export interface TouchGestureState {
   /** M50.5 B3: the touch landed at the page's outer edge, so it declares on
    * the first few px rather than `DECLARE_TOUCH_DRAG_PX`. */
   edgeStart: boolean;
+  /** M59: the scrubbed close this finger is driving, from the move that
+   * declared it until release. */
+  departure: DepartureDrag | null;
 }
 
 export function freshTouchGestureState(): TouchGestureState {
@@ -84,6 +96,7 @@ export function freshTouchGestureState(): TouchGestureState {
     pinchLastScale: 1,
     drag: null,
     edgeStart: false,
+    departure: null,
   };
 }
 
@@ -142,7 +155,10 @@ export interface TouchGestureCallbacks {
   canTrackTurn: (direction: "prev" | "next") => boolean;
   /** A discrete, animated turn (see `canTrackTurn`). */
   onCommitTurn: (direction: "prev" | "next") => void;
-  onCommitDeparture: () => void;
+  /** M59: start the scrubbed close, for a one-finger drag just declared a
+   * departure (`declaredDeparture`). `down` is where the finger landed, in
+   * viewport px. Null if the reader cannot be left right now. */
+  beginDeparture: (down: { x: number; y: number }) => DepartureDrag | null;
   /** C7: "in immersive mode, a tap anywhere reveals the pebble" — fired for
    * a touch that ends without ever declaring a turn, a departure or a
    * pinch, i.e. a plain tap. Additive (DESIGN.md): whatever else a tap does
@@ -166,9 +182,12 @@ export function handleTouchStart(
 ): void {
   if (touches.length >= 2) {
     // M31 C6: a second finger is a pinch. A page already following the first
-    // finger falls back rather than turning (M50.5 B3).
+    // finger falls back rather than turning (M50.5 B3), and a close being
+    // scrubbed reopens (M59).
     state.drag?.cancel();
     state.drag = null;
+    state.departure?.cancel();
+    state.departure = null;
     state.singleId = null;
     state.disarmed = true;
     const a = touches[0];
@@ -240,6 +259,15 @@ export function handleTouchMove(
     }
     return true;
   }
+  if (state.departure && state.singleId !== null) {
+    // M59: the pane is following this finger, down and back up.
+    const t = findTouch(touches, state.singleId);
+    if (t) {
+      const v = callbacks.toViewport(t.clientX, t.clientY);
+      state.departure.move(v.x, v.y);
+    }
+    return true;
+  }
   if (state.singleId === null || state.disarmed || state.committed) return false;
   if (callbacks.hasLiveSelection()) {
     // C5: "a selection disarms the swipe for the rest of that touch" — the
@@ -280,13 +308,13 @@ export function handleTouchMove(
     return true;
   }
 
-  if (
-    !callbacks.isEditingSomewhere() &&
-    !callbacks.isMidTurn() &&
-    isDepartureSwipe(dx, dy, callbacks.getPageHeight())
-  ) {
+  if (!callbacks.isEditingSomewhere() && !callbacks.isMidTurn() && declaredDeparture(dx, dy)) {
+    // M59: no longer a discrete trigger at a third of the page. The close is
+    // scrubbed from here: the pane follows the finger, and release decides.
     state.committed = true;
-    callbacks.onCommitDeparture();
+    state.departure = callbacks.beginDeparture(callbacks.toViewport(state.startX, state.startY));
+    const v = callbacks.toViewport(t.clientX, t.clientY);
+    state.departure?.move(v.x, v.y);
     return true;
   }
 
@@ -302,6 +330,11 @@ export function handleTouchEnd(state: TouchGestureState, callbacks: TouchGesture
     // threshold as the mouse's.
     state.drag.end();
     state.drag = null;
+  }
+  if (state.departure) {
+    // M59: release. Close or reopen, by M57's position-or-velocity rule.
+    state.departure.end();
+    state.departure = null;
   }
   if (state.pinchIds) {
     callbacks.onPinchCommit(state.pinchLastScale);
@@ -319,14 +352,15 @@ export function handleTouchEnd(state: TouchGestureState, callbacks: TouchGesture
 }
 
 /** A system interruption (an incoming call, the OS taking the gesture for
- * itself) — reset tracking without committing. An already-committed turn or
- * departure already ran synchronously inside `handleTouchMove` and cannot be
- * undone; an in-flight, uncommitted pinch is discarded rather than applied. */
+ * itself) — reset tracking without committing. A turn being dragged falls
+ * back, a close being scrubbed reopens (M59), and an in-flight, uncommitted
+ * pinch is discarded rather than applied. */
 export function handleTouchCancel(
   state: TouchGestureState,
   callbacks: Pick<TouchGestureCallbacks, "onPinchEnd">,
 ): void {
   if (state.pinchIds) callbacks.onPinchEnd();
   state.drag?.cancel();
+  state.departure?.cancel();
   Object.assign(state, freshTouchGestureState());
 }

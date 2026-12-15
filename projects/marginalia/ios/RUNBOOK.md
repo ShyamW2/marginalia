@@ -165,3 +165,46 @@ _Re-check after the 2026-12-14 fixes (steps 1, 3 and 5 changed):_
 
   Tapping a bare highlight still asks "Add … to this annotation?".
 
+
+## The M58 + M59 run: the annotation panel, fullscreen, the desk
+
+Build the `m58-m59-surfaces` branch with `pnpm sync` and run from Xcode. Record the answers in
+NOTES.md "M58 + M59".
+
+1. **The panel opens inside the page** (M58). Open 20 highlights at different heights (the top,
+   the middle, the last line of a page), in single and spread, portrait and landscape. Every
+   panel opens wholly inside, its header can be dragged, and it shows the quote's first two
+   lines and the composer. Rotate with one open: it stays inside. If one still opens across an
+   edge, screenshot it with the Web Inspector attached and run
+   `document.querySelector('[role=dialog]').getBoundingClientRect()`.
+2. **The keyboard** (M58). In an open panel, tap the question field: the panel fits above the
+   keyboard, the quote's first lines still show at the top, and the meta row, the note and the
+   conversation scroll as one piece between them. Repeat with a long conversation and with the
+   note field. Tap the quote: it expands (nine lines at most, scrolling); tap again: two lines.
+3. **Fullscreen is focus mode** (M58). The strip's fullscreen button reads "Hide notes". Tap it:
+   the marks and the margin rail's dots go, and **the page does not reflow** (the same words
+   stay on the same lines). Tap again: they come back. With a hardware keyboard, `f` does the
+   same, in the page and outside it.
+4. **The fullscreen crash, diagnosed** (M58, open). On `main` (or an older build), with the
+   Xcode console attached, enter fullscreen until it crashes. Record whether the console says
+   "WebContent process terminated" (the system killed it for memory) or shows a native
+   exception. If it is memory, the immersive chrome the operator plans will relayout the same
+   way, so it gets fixed anyway (TASKS M58).
+5. **No duplicate book** (M59). Screen-record at 60fps: open and close a book from the Desk 15
+   times and from the shelf 15 times, by tap, Escape and the swipe. Step through the recording
+   around each start and end: no frame shows the book both flying and lying in its place, and
+   none shows it in neither place. Note also whether the desk keeps drawing after a put-down
+   (headless Chromium stops drawing it ~1.6s in, on `main` too).
+6. **The opening, timed** (M59). With Web Inspector's Timelines recording, open one book from the
+   Desk. Find the marks `marginalia:opening`, `marginalia:book3d:first-frame` and
+   `marginalia:spread-upload`, and list the frames over 16.7ms with what they spent their time
+   on (script, layout, rendering). On the Mac the largest left is the first frame (~34ms, React
+   mounting the reader). Shader compiles and the spread upload should no longer show.
+7. **Swipe down to close** (M59). From the middle of a page, drag down slowly: the page follows
+   the finger, shrinking, and the strip fades. Drag back up: it comes back. Lift near the top: it
+   springs open. Drag past about a third of the page and lift: the book closes from where the
+   page was, onto its place on the Desk, with no jump at release. A short quick flick down
+   closes too; stopping still before lifting does not. With Reduce Motion on, nothing moves
+   under the finger, and a long swipe closes with a crossfade on release.
+8. **Desk and shelf titles** (M59). Switch Desk ↔ Shelf: "The Desk" and "The Shelf" sit in the
+   same place.

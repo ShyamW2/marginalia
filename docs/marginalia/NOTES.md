@@ -11718,3 +11718,75 @@ written) without the inspector.
   If the text is still buried on the iPad, the next candidate is the parent's SVG pane
   (`retintAll` re-adds the marks on open) rather than the iframe.
 
+
+## M58 + M59 — the annotation panel, fullscreen, and the desk's one object — 2026-12-15
+
+Branch `m58-m59-surfaces`, cut from `main` and kept apart from `m57-page-turn` so the two can go
+to the iPad separately. Driven against a scratch stack as in M56 (`MARGINALIA_DATA_DIR` in the
+scratchpad, API on 5195, Vite on 5193 through `web/vite.scratch.config.ts`, which this branch adds
+as a throwaway and does not commit), with Alice and Jekyll. Tools: Playwright 1.61, Chromium and
+WebKit, 1194×834 (an 11" iPad in landscape) unless noted. Nothing here ran in the installed app.
+
+**The panel opened outside the page: cause found by reading, confirmed by A/B.** The mount clamp
+ran `getBoundingClientRect()` on a panel that motion had just mounted at `scaleY: 0.06` about its
+top edge. It measured ~6% of the real height, so it always "fit". A/B in WebKit, the same four
+anchors (12/50/82/95% down the page):
+
+| anchor | `main`: panel top–bottom | this branch |
+|---|---|---|
+| 82% | 646–968 (bounds end at 834) | 506–832 |
+| 95% | 647–968 | 507–831 |
+
+The 5–6px the branch first overshot at the bottom was the tilt's corner, now covered by an 8px
+inset. Every panel drags afterwards by its quote, in both browsers.
+
+**Focus mode was not layout-neutral.** TASKS M58 says focus mode "hides marks without changing
+the layout". It unmounted the margin rail: stage 1118 → 1162px, and the book repaginated. Fixed
+(the rail stays, hidden and inert) because M58 routes the iPad's fullscreen control into focus
+mode precisely to avoid a relayout. Also: focus mode is `n`; `f` is fullscreen.
+
+**Headless Chromium can't measure the opening.** With SwiftShader, every frame spends ~210ms in
+the compositor's `Commit` (a 2388×1668 WebGL canvas, in software), before and after the click
+alike. With `--use-angle=metal --enable-gpu --ignore-gpu-blocklist` the trace is usable: click →
+overlay mount 17ms, mount → the book's first frame 19ms.
+
+**The opening, named (Mac GPU, CPU profile at 200µs, `opening-prof` in the scratchpad):**
+
+| when (after click) | cost | what |
+|---|---|---|
+| +50ms | ~34ms busy | React committing `ReaderView`'s mount in the same commit as the overlay; R3F reconcile. No uploads: cover, palette and spine are cached and resident. |
+| +1700ms | ~20ms | `pageSnapshot.rasterize`, the landing capture (during the hold). |
+| +1750ms | 3–10ms link | first draw of the spread's unlit mapped material. **Fixed:** compiled at `BookOpening3D` mount. |
+| +1750ms | 4.5ms | the spread upload, now in `useSpreadTexture`'s decode callback (`gl.initTexture`), not in a frame. |
+| +2100ms | **17.4ms** link | the room fade flipping `transparent` on every material (`FadingLayer`), 85ms into the landing. **Fixed:** `FadingLayer` compiles its transparent variants in idle time 600ms after mount. |
+
+Re-measured three times after the fixes: `getProgramInfoLog` ~1ms in each window (one run 3.8ms
+at +2100). The first-frame commit is left; the candidate is mounting `ReaderView` a frame after
+the overlay, which touches the hold/`contentReady` contract and wants its own measurement on the
+iPad first.
+
+**The duplicate book.** Not reproduced off the device (headless can't record 60fps of WebGL
+truthfully), and fixed by construction: see TASKS M59 and `departedBook.ts`. Seen in passing,
+**on `main` as well as this branch:** after any put-down in headless Chromium the whole desk
+layer stops drawing ~1.6s in (floor, books and turntable gone; the DOM notepad stays). It is not
+this branch's, and it may be headless-only. Check on the device.
+
+**The scrubbed close, driven** with CDP `Input.dispatchTouchEvent` (mobile, touch, DPR 2):
+
+| gesture | release log | result |
+|---|---|---|
+| down 300px, back up to the start | v=0.00 progress=0.019 | reopen |
+| slow 370px past the threshold, held | v=0.00 progress=0.911 | close; bridge at the released rect |
+| 120px flick, moves sent in 18ms | v=1.85 progress=0.263 | close |
+| the same, with a 45ms+ pause before lifting | v=0.00 progress=0.263 | reopen (M57's hold rule) |
+| short slow drag (130px), held | v=0.00 progress=0.331 | reopen |
+
+Awaited CDP moves arrive at ~0.45 px/ms however short the waits, so a driver flick needs its
+moves sent without awaiting each.
+
+**M57's release rule, restated.** `decideTurnRelease` and its sample helpers exist only on
+`m57-page-turn`. `departureScrub.ts` restates them on the vertical axis with M57's 2026-12-14
+numbers (0.65 px/ms, 4.4%, an 80ms window, a 45ms hold). **When M57 merges:** replace
+`decideDepartureRelease` with `decideTurnRelease({ direction: "next", progress, commitAt:
+DEPARTURE_COMMIT_AT, velocityX: -velocityY })` and `releaseVelocityY` / `pushVerticalSample` with
+M57's helpers on y. If M57's numbers move again before then, these don't follow by themselves.
